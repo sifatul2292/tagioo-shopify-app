@@ -128,7 +128,7 @@ test("Finish setup only lists open steps and hides once the container is live an
   assert.match(source, /const setupComplete = containerLive && Boolean\(connectedContainer\?\.setupDone\);/);
   assert.match(source, /\{connection && connectedContainer && !setupComplete \? \(\s*<s-section heading="Finish setup">/);
   assert.match(source, /\{connectedContainer\.setupDone \? null : \(/);
-  assert.match(source, /Setup complete: /);
+  assert.match(source, /Verify incoming events after importing and publishing the template in GTM/);
 });
 
 test("a plan change gets 30 s to reach Tagioo, which may resize the container first", () => {

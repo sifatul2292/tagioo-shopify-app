@@ -350,8 +350,8 @@ export default function Index() {
                 Its tracking settings do not belong to a container in your Tagioo workspace, so its events and purchases cannot appear in your Event Logs. Disconnect, then add a tracking container for this store.
               </s-banner>
             ) : (
-              <s-banner tone="success" heading="Browser and backend Purchase tracking are active">
-                Shopify customer events are sent through your Tagioo server container. Paid orders are also sent from Shopify&apos;s backend for reliable conversion recovery.
+              <s-banner tone="info" heading="Store connection saved — verify incoming events">
+                The app is configured to send storefront events and paid orders to the tracking domain below. Complete the setup steps, then place a test order and confirm it appears in Tagioo Event Logs.
               </s-banner>
             )}
             {dashboardButton}
@@ -359,7 +359,7 @@ export default function Index() {
             <s-paragraph><s-text>Tagioo workspace: </s-text>{connection.tenantName || connection.tenantId}</s-paragraph>
             <s-paragraph><s-text>Tracking domain: </s-text>{connection.trackingDomain}</s-paragraph>
             <s-paragraph><s-text>Measurement ID: </s-text>{connection.measurementId}</s-paragraph>
-            {setupComplete ? <s-paragraph><s-text color="subdued">Setup complete: {hostOf(connection.trackingDomain)} is live and its server container template is set up.</s-text></s-paragraph> : null}
+            {setupComplete ? <s-paragraph><s-text color="subdued">{hostOf(connection.trackingDomain)} is live and its server container template has been downloaded. Verify incoming events after importing and publishing the template in GTM.</s-text></s-paragraph> : null}
             <s-paragraph><s-text>Last backend order: </s-text>{connection.lastOrderAt ? new Date(connection.lastOrderAt).toLocaleString() : "Waiting for the first paid order"}</s-paragraph>
             <s-banner tone={billing.plan === "Free" ? "info" : "success"} heading={`Tagioo ${billing.plan} plan`}>
               {billing.plan === "Free"
