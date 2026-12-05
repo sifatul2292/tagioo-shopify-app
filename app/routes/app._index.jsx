@@ -606,7 +606,7 @@ function renderPlanSection({ billing, offer, prices, planFetcher }) {
         <s-banner tone="success" heading={`Tagioo ${handover.plan} plan (paid on tagioo.com)`}>
           {`Paid through ${new Date(handover.paidThrough).toLocaleDateString()}. Move it to Shopify billing below so it continues after that date.`}
         </s-banner>
-      ) : (
+      ) : current === "Free" && founding && billing.enabled ? null : (
       <s-banner tone={current === "Free" ? "info" : "success"} heading={`Tagioo ${current} plan`}>
         {current === "Free"
           ? "Your first 15,000 events in each 30-day cycle are free. Tracking pauses at the limit until the cycle resets or you choose a paid plan."
@@ -621,8 +621,8 @@ function renderPlanSection({ billing, offer, prices, planFetcher }) {
               {`Approve it in Shopify once: nothing is charged until ${new Date(handover.paidThrough).toLocaleDateString()}, then Shopify bills the regular monthly price. Your tagioo.com card subscription stops renewing.`}
             </s-banner>
           ) : founding ? (
-            <s-banner tone="info" heading="Founding offer">
-              {`Your first month costs $${founding.firstMonthUsd} on any plan, then the regular monthly price. Applied automatically on Shopify's approval page.`}
+            <s-banner tone="success" heading={`Founding offer: $${founding.firstMonthUsd} for your first month`}>
+              {`Choose Starter, Pro or Enterprise: your first month costs $${founding.firstMonthUsd}, then the regular monthly price. Applied automatically on Shopify's approval page.`}
             </s-banner>
           ) : null}
           <s-stack direction="inline" gap="base">
@@ -649,7 +649,7 @@ function renderPlanSection({ billing, offer, prices, planFetcher }) {
             <planFetcher.Form method="post">
               <input type="hidden" name="intent" value="choose-plan" />
               <input type="hidden" name="plan" value="Free" />
-              <s-button type="submit" variant="tertiary" {...(busyPlan === "Free" ? { loading: true } : {})}>Cancel paid plan (move to Free)</s-button>
+              <s-button type="submit" variant="tertiary" {...(busyPlan === "Free" ? { loading: true } : {})}>Cancel paid plan</s-button>
             </planFetcher.Form>
           ) : null}
         </>
