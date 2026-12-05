@@ -105,7 +105,8 @@ export const action = async ({ request }) => {
       const { subscription } = await fetchActiveSubscription(admin);
       if (plan === "Free") {
         if (subscription) await cancelPlanSubscription(admin, subscription.id);
-        await syncShopifyBilling(connection, { force: true, admin }).catch(() => {});
+        // The merchant cancelled here, so skip the missing-charge grace period.
+        await syncShopifyBilling(connection, { force: true, admin, cancelled: true }).catch(() => {});
         const updated = await db.storeConnection.findUnique({ where: { shop: session.shop } });
         return { ok: true, message: "Moved to the Free plan.", billing: billingView(updated, session.shop) };
       }
@@ -602,15 +603,21 @@ function renderPlanSection({ billing, offer, prices, planFetcher }) {
   const founding = offer?.founding;
   return (
     <s-stack direction="block" gap="base">
+      {current === "Free" && handover ? (
+        <s-banner tone="success" heading={`Tagioo ${handover.plan} plan (paid on tagioo.com)`}>
+          {`Paid through ${new Date(handover.paidThrough).toLocaleDateString()}. Move it to Shopify billing below so it continues after that date.`}
+        </s-banner>
+      ) : (
       <s-banner tone={current === "Free" ? "info" : "success"} heading={`Tagioo ${current} plan`}>
         {current === "Free"
           ? "Your first 15,000 events in each 30-day cycle are free. Tracking pauses at the limit until the cycle resets or you choose a paid plan."
           : `Shopify billing is active${billing.cycleEnd ? ` through ${new Date(billing.cycleEnd).toLocaleDateString()}` : ""}.`}
       </s-banner>
+      )}
       {billing.lastError ? <s-banner tone="critical" heading="Billing status could not be refreshed">Try again shortly or contact Tagioo support before changing plans.</s-banner> : null}
       {billing.enabled ? (
         <>
-          {handover ? (
+          {current !== "Free" ? null : handover ? (
             <s-banner tone="success" heading={`Your ${handover.plan} plan from tagioo.com carries over`}>
               {`Approve it in Shopify once: nothing is charged until ${new Date(handover.paidThrough).toLocaleDateString()}, then Shopify bills the regular monthly price. Your tagioo.com card subscription stops renewing.`}
             </s-banner>

@@ -108,7 +108,7 @@ async function syncShopifyBillingState(connection, options = {}) {
     const plan = planNameForSubscription(subscription);
     if (!plan) throw new Error("The active Shopify pricing item is not mapped to a Tagioo plan.");
 
-    if (!subscription && connection.billingPlan !== "Free") {
+    if (!subscription && connection.billingPlan !== "Free" && !options.cancelled) {
       const missingSince = connection.billingMissingSince || now;
       const graceExpired = now.getTime() - new Date(missingSince).getTime() >= MISSING_GRACE_MS;
       await db.storeConnection.update({

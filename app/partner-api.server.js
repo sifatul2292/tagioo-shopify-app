@@ -175,10 +175,11 @@ export function subscriptionCycle(subscription, now = Date.now()) {
   if (!subscription) return { cycleStart: "", cycleEnd: "" };
   const created = Date.parse(subscription.createdAt || "") || now;
   const trialEnd = created + Number(subscription.trialDays || 0) * 86_400_000;
+  // In a trial, Shopify's currentPeriodEnd is the end of the first paid period;
+  // Tagioo wants the first charge date (the end of the tagioo.com-paid time).
+  if (trialEnd > now) return { cycleStart: new Date(created).toISOString(), cycleEnd: new Date(trialEnd).toISOString() };
   const periodEnd = Date.parse(subscription.currentPeriodEnd || "");
-  const cycleEnd = Number.isFinite(periodEnd) && periodEnd > now
-    ? periodEnd
-    : trialEnd > now ? trialEnd : created + 30 * 86_400_000;
+  const cycleEnd = Number.isFinite(periodEnd) && periodEnd > now ? periodEnd : created + 30 * 86_400_000;
   const cycleStart = Math.max(created, cycleEnd - 30 * 86_400_000);
   return { cycleStart: new Date(cycleStart).toISOString(), cycleEnd: new Date(cycleEnd).toISOString() };
 }
