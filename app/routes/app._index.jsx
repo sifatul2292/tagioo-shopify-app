@@ -595,56 +595,128 @@ export default function Index() {
   );
 }
 
+// What each plan includes, matching tagioo.com/pricing.
+const PLAN_DETAILS = {
+  Starter: {
+    limits: "500,000 events a month · 1 tracking container",
+    forWho: "For a store starting server-side tracking on one site.",
+    features: [
+      "Meta Conversions API, full funnel, deduplicated",
+      "Google Ads and TikTok conversions from your server",
+      "Server-side purchase recovery",
+      "Cookie life extension",
+      "Your own tracking domain with SSL",
+      "Live dashboard and event logs",
+    ],
+  },
+  Pro: {
+    limits: "2,000,000 events a month · up to 3 tracking containers",
+    forWho: "Best for stores running Meta, Google and TikTok ads together.",
+    features: [
+      "Everything in Starter",
+      "Up to 3 tracking containers",
+      "Offline conversions to Meta",
+      "Bot filtering for cleaner ad data",
+      "Advanced reports and tracking diagnostics",
+    ],
+  },
+  Enterprise: {
+    limits: "5,000,000 events a month · up to 5 tracking containers",
+    forWho: "For agencies and high-volume stores with several brands.",
+    features: [
+      "Everything in Pro",
+      "Up to 5 tracking containers",
+      "Separate workspace per container",
+      "Container status monitoring",
+      "Guided GTM setup",
+    ],
+  },
+};
+const RECOMMENDED_PLAN = "Pro";
+
+// struck: regular price shown crossed out next to the offer price.
+function planPriceLines({ price, founding, handover }) {
+  if (handover) return { struck: "", big: "$0 for now", small: `No charge until ${new Date(handover.paidThrough).toLocaleDateString()}, then $${price}/month` };
+  if (founding) return { struck: `$${price}`, big: `$${founding.firstMonthUsd} first month`, small: `then $${price}/month` };
+  return { struck: "", big: `$${price}/month`, small: "Billed by Shopify" };
+}
+
 function renderPlanSection({ billing, offer, prices, planFetcher }) {
   const current = billing.plan || "Free";
   const busyPlan = planFetcher.state !== "idle" ? planFetcher.formData?.get("plan") : "";
-  const handover = offer?.handover;
-  const founding = offer?.founding;
+  const handover = current === "Free" ? offer?.handover : null;
+  const founding = current === "Free" && !handover ? offer?.founding : null;
+  // A plan carried over from tagioo.com is the natural pick; otherwise Pro.
+  const recommended = current !== "Free" ? "" : handover?.plan || RECOMMENDED_PLAN;
   return (
     <s-stack direction="block" gap="base">
-      {current === "Free" && handover ? (
-        <s-banner tone="success" heading={`Tagioo ${handover.plan} plan (paid on tagioo.com)`}>
-          {`Paid through ${new Date(handover.paidThrough).toLocaleDateString()}. Move it to Shopify billing below so it continues after that date.`}
+      {current !== "Free" ? (
+        <s-banner tone="success" heading={`Tagioo ${current} plan is active`}>
+          {`Billed by Shopify${billing.cycleEnd ? `; next charge ${new Date(billing.cycleEnd).toLocaleDateString()}` : ""}. You can switch plans below at any time.`}
         </s-banner>
-      ) : current === "Free" && founding && billing.enabled ? null : (
-      <s-banner tone={current === "Free" ? "info" : "success"} heading={`Tagioo ${current} plan`}>
-        {current === "Free"
-          ? "Your first 15,000 events in each 30-day cycle are free. Tracking pauses at the limit until the cycle resets or you choose a paid plan."
-          : `Shopify billing is active${billing.cycleEnd ? ` through ${new Date(billing.cycleEnd).toLocaleDateString()}` : ""}.`}
-      </s-banner>
+      ) : handover ? (
+        <s-banner tone="success" heading={`Your ${handover.plan} plan from tagioo.com carries over`}>
+          {`Nothing is charged until ${new Date(handover.paidThrough).toLocaleDateString()}, the end of the time you already paid for. After that Shopify bills the regular monthly price, and your tagioo.com card subscription stops renewing. Approve it once below.`}
+        </s-banner>
+      ) : founding ? (
+        <s-banner tone="success" heading={`Founding offer: your first month is $${founding.firstMonthUsd} on any plan`}>
+          Pick the plan that fits your store. The discount is applied automatically on Shopify&apos;s approval page; from month two you pay the regular price. Change or cancel anytime.
+        </s-banner>
+      ) : (
+        <s-banner tone="info" heading="Choose a plan for this store">
+          Your first 15,000 events in each 30-day cycle are included while you decide. Tracking pauses at that limit until you choose a plan.
+        </s-banner>
       )}
       {billing.lastError ? <s-banner tone="critical" heading="Billing status could not be refreshed">Try again shortly or contact Tagioo support before changing plans.</s-banner> : null}
       {billing.enabled ? (
         <>
-          {current !== "Free" ? null : handover ? (
-            <s-banner tone="success" heading={`Your ${handover.plan} plan from tagioo.com carries over`}>
-              {`Approve it in Shopify once: nothing is charged until ${new Date(handover.paidThrough).toLocaleDateString()}, then Shopify bills the regular monthly price. Your tagioo.com card subscription stops renewing.`}
-            </s-banner>
-          ) : founding ? (
-            <s-banner tone="success" heading={`Founding offer: $${founding.firstMonthUsd} for your first month`}>
-              {`Choose Starter, Pro or Enterprise: your first month costs $${founding.firstMonthUsd}, then the regular monthly price. Applied automatically on Shopify's approval page.`}
-            </s-banner>
-          ) : null}
-          <s-stack direction="inline" gap="base">
-            {Object.entries(prices).map(([plan, price]) => (
-              <planFetcher.Form method="post" key={plan}>
-                <input type="hidden" name="intent" value="choose-plan" />
-                <input type="hidden" name="plan" value={plan} />
-                <s-stack direction="block" gap="small-200">
-                  <s-text>{plan}</s-text>
-                  <s-text>{founding && !handover ? `$${founding.firstMonthUsd} first month, then $${price}/month` : `$${price}/month`}</s-text>
-                  <s-button
-                    type="submit"
-                    variant={handover?.plan === plan ? "primary" : "secondary"}
-                    {...(current === plan ? { disabled: true } : {})}
-                    {...(busyPlan === plan ? { loading: true } : {})}
-                  >
-                    {current === plan ? "Current plan" : handover ? `Move ${plan} to Shopify` : `Choose ${plan}`}
-                  </s-button>
-                </s-stack>
-              </planFetcher.Form>
-            ))}
-          </s-stack>
+          <s-grid gridTemplateColumns="repeat(auto-fit, minmax(240px, 1fr))" gap="base">
+            {Object.entries(prices).map(([plan, price]) => {
+              const details = PLAN_DETAILS[plan] || { limits: "", forWho: "", features: [] };
+              const isCurrent = current === plan;
+              const isRecommended = recommended === plan;
+              const { struck, big, small } = planPriceLines({ price, founding, handover });
+              return (
+                <s-box key={plan} padding="base" borderRadius="base" border={isRecommended ? "large strong" : "base"} background={isRecommended ? "subdued" : "base"}>
+                  <planFetcher.Form method="post">
+                    <input type="hidden" name="intent" value="choose-plan" />
+                    <input type="hidden" name="plan" value={plan} />
+                    <s-stack direction="block" gap="base">
+                      <s-stack direction="inline" gap="small-200" alignItems="center">
+                        <s-heading>{plan}</s-heading>
+                        {isCurrent ? <s-badge tone="success">Current plan</s-badge> : null}
+                        {!isCurrent && isRecommended ? <s-badge tone="info">{handover ? "Your tagioo.com plan" : "Recommended"}</s-badge> : null}
+                      </s-stack>
+                      <s-stack direction="block" gap="none">
+                        <s-paragraph>
+                          {struck ? <><s-text type="redundant" color="subdued">{struck}</s-text>{" "}</> : null}
+                          <s-text type="strong">{big}</s-text>
+                        </s-paragraph>
+                        <s-text color="subdued">{small}</s-text>
+                      </s-stack>
+                      <s-button
+                        type="submit"
+                        variant={isRecommended ? "primary" : "secondary"}
+                        {...(isCurrent || (busyPlan && busyPlan !== plan) ? { disabled: true } : {})}
+                        {...(busyPlan === plan ? { loading: true } : {})}
+                      >
+                        {isCurrent ? "Current plan" : handover ? `Move ${plan} to Shopify` : founding ? `Start ${plan} for $${founding.firstMonthUsd}` : current === "Free" ? `Choose ${plan}` : `Switch to ${plan}`}
+                      </s-button>
+                      <s-divider />
+                      <s-text type="strong">{details.limits}</s-text>
+                      <s-text color="subdued">{details.forWho}</s-text>
+                      <s-unordered-list>
+                        {details.features.map((feature) => <s-list-item key={feature}>{feature}</s-list-item>)}
+                      </s-unordered-list>
+                    </s-stack>
+                  </planFetcher.Form>
+                </s-box>
+              );
+            })}
+          </s-grid>
+          <s-text color="subdued">
+            Not sure? Start with the plan that covers the ad platforms you use today; you can upgrade or downgrade here at any time. Events are the page views, product views, add-to-carts, checkouts and purchases Tagioo sends to your ad platforms. Billed on your Shopify invoice; Tagioo never asks for a card.
+          </s-text>
           {current !== "Free" ? (
             <planFetcher.Form method="post">
               <input type="hidden" name="intent" value="choose-plan" />
