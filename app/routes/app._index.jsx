@@ -6,11 +6,22 @@ import { authenticate } from "../shopify.server";
 import db from "../db.server";
 import { retainPrivacyRoute } from "../privacy-routing.server";
 import { billingView, disconnectShopifyBilling, syncShopifyBilling } from "../billing.server";
+import {
+  PLAN_PRICES_USD,
+  cancelPlanSubscription,
+  createPlanSubscription,
+  fetchActiveSubscription,
+  planNameForSubscription,
+  shopifyBillingEnabled,
+  shopifyBillingTestMode,
+  subscriptionInput,
+} from "../partner-api.server";
 import { deleteQueuedOrdersForShop } from "../order-delivery.server";
 import {
   createTagiooWorkspace,
   deleteWebPixel,
   ensureWebPixel,
+  fetchBillingOffer,
   fetchTagiooWorkspace,
   isNetworkError,
   redeemConnectionCode,
@@ -22,7 +33,8 @@ export const loader = async ({ request }) => {
   const { admin, session } = await authenticate.admin(request);
   let connection = await db.storeConnection.findUnique({ where: { shop: session.shop } });
   if (connection) {
-    const force = new URL(request.url).searchParams.has("plan_handle");
+    const params = new URL(request.url).searchParams;
+    const force = params.has("charge_id") || params.has("billing") || params.has("plan_handle");
     const refresh = (async () => {
       if (!connection.shopId) {
         const response = await admin.graphql(`#graphql
@@ -34,7 +46,7 @@ export const loader = async ({ request }) => {
         const shopId = result.data?.shop?.id || "";
         if (shopId) connection = await db.storeConnection.update({ where: { shop: session.shop }, data: { shopId } });
       }
-      await syncShopifyBilling(connection, { force });
+      await syncShopifyBilling(connection, { force, admin });
     })().catch((error) => console.error(`[Tagioo] background billing refresh failed: ${error.message}`));
     if (force) {
       // Shopify's approval return must display the newly confirmed entitlement.
@@ -45,9 +57,13 @@ export const loader = async ({ request }) => {
   const workspace = connection
     ? { available: true, linked: true, tenantId: connection.tenantId, tenantName: connection.tenantName || connection.tenantId }
     : await fetchTagiooWorkspace(session.shop);
+  // Founding $3 first month / tagioo.com handover, shown on the plan cards.
+  const offer = connection && shopifyBillingEnabled() ? await fetchBillingOffer(session.shop, connection.tenantId) : null;
   return {
     shop: session.shop,
     connection,
+    offer,
+    prices: PLAN_PRICES_USD,
     billing: billingView(connection, session.shop),
     tagioo: {
       ...tagiooAccountLinks(session.shop),
@@ -72,6 +88,31 @@ export const action = async ({ request }) => {
         ? "Tagioo could not reach Shopify just now. Please try again in a moment."
         : error.message;
       return { ok: false, error: message, accountExists: error.code === "account_exists" };
+    }
+  }
+
+  if (intent === "choose-plan") {
+    const plan = String(form.get("plan") || "");
+    const connection = await db.storeConnection.findUnique({ where: { shop: session.shop } });
+    if (!connection) return { ok: false, error: "Connect this store to Tagioo before choosing a plan." };
+    if (!shopifyBillingEnabled()) return { ok: false, error: "Plan changes are not available yet. Contact Tagioo support." };
+    try {
+      const { subscription } = await fetchActiveSubscription(admin);
+      if (plan === "Free") {
+        if (subscription) await cancelPlanSubscription(admin, subscription.id);
+        await syncShopifyBilling(connection, { force: true, admin }).catch(() => {});
+        const updated = await db.storeConnection.findUnique({ where: { shop: session.shop } });
+        return { ok: true, message: "Moved to the Free plan.", billing: billingView(updated, session.shop) };
+      }
+      if (!PLAN_PRICES_USD[plan]) return { ok: false, error: "Choose Starter, Pro or Enterprise." };
+      if (planNameForSubscription(subscription) === plan) return { ok: false, error: `This store is already on ${plan}.` };
+      const offer = await fetchBillingOffer(session.shop, connection.tenantId);
+      const test = await shopifyBillingTestMode(admin);
+      const { confirmationUrl } = await createPlanSubscription(admin, subscriptionInput({ plan, shop: session.shop, offer, test }));
+      return { ok: true, confirmationUrl };
+    } catch (error) {
+      console.error(`[Tagioo] plan change to ${plan} failed for ${session.shop}: ${error.message}`);
+      return { ok: false, error: `Shopify could not start the ${plan} plan: ${error.message}` };
     }
   }
 
@@ -152,7 +193,17 @@ export default function Index() {
     ? fetcher.data.connection
     : initial.connection;
   const billing = fetcher.data?.billing || initial.billing;
+  const { offer, prices } = initial;
   const busy = fetcher.state !== "idle";
+
+  const planFetcher = useFetcher();
+  useEffect(() => {
+    // Shopify's approval page must open at the top level, outside the app iframe.
+    if (planFetcher.data?.confirmationUrl) window.open(planFetcher.data.confirmationUrl, "_top");
+    else if (planFetcher.data?.message) shopify.toast.show(planFetcher.data.message);
+    else if (planFetcher.data?.error) shopify.toast.show(planFetcher.data.error, { isError: true });
+  }, [planFetcher.data, shopify]);
+  const planBilling = planFetcher.data?.billing;
 
   useEffect(() => {
     if (fetcher.data?.message) shopify.toast.show(fetcher.data.message);
@@ -218,13 +269,7 @@ export default function Index() {
             <s-paragraph><s-text>Tracking domain: </s-text>{connection.trackingDomain}</s-paragraph>
             <s-paragraph><s-text>Measurement ID: </s-text>{connection.measurementId}</s-paragraph>
             <s-paragraph><s-text>Last backend order: </s-text>{connection.lastOrderAt ? new Date(connection.lastOrderAt).toLocaleString() : "Waiting for the first paid order"}</s-paragraph>
-            <s-banner tone={billing.plan === "Free" ? "info" : "success"} heading={`Tagioo ${billing.plan} plan`}>
-              {billing.plan === "Free"
-                ? "Your first 15,000 events in each 30-day cycle are free. Tracking pauses at the limit until the cycle resets or you approve a paid plan."
-                : `Shopify billing is active${billing.cycleEnd ? ` through ${new Date(billing.cycleEnd).toLocaleDateString()}` : ""}.`}
-            </s-banner>
-            {billing.lastError ? <s-banner tone="critical" heading="Billing status could not be refreshed">Try again shortly or contact Tagioo support before changing plans.</s-banner> : null}
-            {billing.enabled ? <s-link href={billing.planSelectionUrl} target="_top">View or change Shopify plan</s-link> : null}
+            {renderPlanSection({ billing: planBilling || billing, offer, prices, planFetcher })}
             <fetcher.Form method="post">
               <input type="hidden" name="intent" value="disconnect" />
               <s-button type="submit" tone="critical" variant="secondary" {...(busy ? { loading: true } : {})}>Disconnect</s-button>
@@ -270,9 +315,8 @@ export default function Index() {
               </>
             )}
             <s-banner tone="info" heading="Billed through Shopify">
-              Tagioo starts on the Free plan. Paid plans are chosen and billed only in Shopify; Tagioo never asks for a card.
+              Paid plans are chosen here after you connect this store and are billed on your Shopify invoice; Tagioo never asks for a card. A plan you already paid for on tagioo.com carries over with no second payment.
             </s-banner>
-            {billing.enabled ? <s-link href={billing.planSelectionUrl} target="_top">View or change Shopify plan</s-link> : null}
             {workspace.linked || !workspace.available ? (
               <fetcher.Form method="post">
                 <s-stack direction="block" gap="base">
@@ -294,6 +338,63 @@ export default function Index() {
         </s-unordered-list>
       </s-section>
     </s-page>
+  );
+}
+
+function renderPlanSection({ billing, offer, prices, planFetcher }) {
+  const current = billing.plan || "Free";
+  const busyPlan = planFetcher.state !== "idle" ? planFetcher.formData?.get("plan") : "";
+  const handover = offer?.handover;
+  const founding = offer?.founding;
+  return (
+    <s-stack direction="block" gap="base">
+      <s-banner tone={current === "Free" ? "info" : "success"} heading={`Tagioo ${current} plan`}>
+        {current === "Free"
+          ? "Your first 15,000 events in each 30-day cycle are free. Tracking pauses at the limit until the cycle resets or you choose a paid plan."
+          : `Shopify billing is active${billing.cycleEnd ? ` through ${new Date(billing.cycleEnd).toLocaleDateString()}` : ""}.`}
+      </s-banner>
+      {billing.lastError ? <s-banner tone="critical" heading="Billing status could not be refreshed">Try again shortly or contact Tagioo support before changing plans.</s-banner> : null}
+      {billing.enabled ? (
+        <>
+          {handover ? (
+            <s-banner tone="success" heading={`Your ${handover.plan} plan from tagioo.com carries over`}>
+              {`Approve it in Shopify once: nothing is charged until ${new Date(handover.paidThrough).toLocaleDateString()}, then Shopify bills the regular monthly price. Your tagioo.com card subscription stops renewing.`}
+            </s-banner>
+          ) : founding ? (
+            <s-banner tone="info" heading="Founding offer">
+              {`Your first month costs $${founding.firstMonthUsd} on any plan, then the regular monthly price. Applied automatically on Shopify's approval page.`}
+            </s-banner>
+          ) : null}
+          <s-stack direction="inline" gap="base">
+            {Object.entries(prices).map(([plan, price]) => (
+              <planFetcher.Form method="post" key={plan}>
+                <input type="hidden" name="intent" value="choose-plan" />
+                <input type="hidden" name="plan" value={plan} />
+                <s-stack direction="block" gap="small-200">
+                  <s-text>{plan}</s-text>
+                  <s-text>{founding && !handover ? `$${founding.firstMonthUsd} first month, then $${price}/month` : `$${price}/month`}</s-text>
+                  <s-button
+                    type="submit"
+                    variant={handover?.plan === plan ? "primary" : "secondary"}
+                    {...(current === plan ? { disabled: true } : {})}
+                    {...(busyPlan === plan ? { loading: true } : {})}
+                  >
+                    {current === plan ? "Current plan" : handover ? `Move ${plan} to Shopify` : `Choose ${plan}`}
+                  </s-button>
+                </s-stack>
+              </planFetcher.Form>
+            ))}
+          </s-stack>
+          {current !== "Free" ? (
+            <planFetcher.Form method="post">
+              <input type="hidden" name="intent" value="choose-plan" />
+              <input type="hidden" name="plan" value="Free" />
+              <s-button type="submit" variant="tertiary" {...(busyPlan === "Free" ? { loading: true } : {})}>Cancel paid plan (move to Free)</s-button>
+            </planFetcher.Form>
+          ) : null}
+        </>
+      ) : null}
+    </s-stack>
   );
 }
 
