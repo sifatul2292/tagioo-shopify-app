@@ -47,8 +47,9 @@ test("reads plan, price, founding discount and cycle from the active subscriptio
   assert.equal(subscriptionHasFoundingDiscount(pricing()), false);
   assert.equal(subscriptionHasFoundingDiscount(pricing({ discount: { durationLimitInIntervals: 1, value: { amount: { amount: "27.0" } } } })), true);
   const now = Date.parse("2026-12-10T00:00:00Z");
-  const trial = subscriptionCycle({ createdAt: "2026-12-05T00:00:00Z", trialDays: 20, currentPeriodEnd: null }, now);
+  const trial = subscriptionCycle({ createdAt: "2026-12-05T00:00:00Z", trialDays: 20, currentPeriodEnd: "2027-01-24T00:00:00Z" }, now);
   assert.equal(trial.cycleEnd, "2026-12-25T00:00:00.000Z");
+  assert.equal(trial.cycleStart, "2026-12-05T00:00:00.000Z");
   const billed = subscriptionCycle({ createdAt: "2026-11-01T00:00:00Z", trialDays: 0, currentPeriodEnd: "2026-12-31T00:00:00Z" }, now);
   assert.equal(billed.cycleEnd, "2026-12-31T00:00:00.000Z");
   assert.equal(billed.cycleStart, "2026-12-01T00:00:00.000Z");

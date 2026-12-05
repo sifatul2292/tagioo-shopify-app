@@ -45,6 +45,12 @@ test('billing downgrade follows confirmed Shopify state and preserves paid acces
   assert.equal(connection.billingPlan, 'Pro');
   assert.equal(sent.length, sentBefore);
   failure = null;
+  // A cancel made in the app goes to Free at once, without the missing-charge grace.
+  const cancelledFrom = { ...connection, billingMissingSince: null };
+  context.cancelledConnection = cancelledFrom;
+  assert.equal((await vm.runInContext('syncShopifyBilling(cancelledConnection, { force: true, cancelled: true })', context)).plan, 'Free');
+  assert.equal(sent.at(-1).plan, 'Free');
+  connection = { ...connection, billingPlan: 'Pro' };
   connection.billingMissingSince = new Date(Date.now() - 86400001);
   assert.equal((await sync()).plan, 'Free');
   assert.equal(sent.at(-1).plan, 'Free');
