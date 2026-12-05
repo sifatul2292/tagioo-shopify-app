@@ -65,6 +65,20 @@ async function signedTagiooPost(path, body, timeoutMs = requestTimeoutMs) {
   return result;
 }
 
+// Founding discount and tagioo.com handover the panel allows for this store's
+// next Shopify charge. Null when Tagioo can't be asked: the plan then starts at
+// its normal price with no trial.
+export async function fetchBillingOffer(shop, tenantId = "") {
+  if (!appSecretUsable) return null;
+  try {
+    const result = await signedTagiooPost("/api/integrations/shopify/workspace", { shop, tenantId, intent: "billing-offer" }, 9_000);
+    return result.linked ? result.offer || null : null;
+  } catch (error) {
+    console.error(`[Tagioo] billing offer lookup failed for ${shop}: ${error.message}`);
+    return null;
+  }
+}
+
 // Which Tagioo workspace this store belongs to, and that workspace's tracking
 // containers. `available: false` means the link is not configured or Tagioo
 // did not answer; the UI then falls back to the plain account links.

@@ -14,7 +14,10 @@ test('billing downgrade follows confirmed Shopify state and preserves paid acces
     shopifyBillingEnabled: () => true,
     fetchActiveSubscription: async () => { if (failure) throw failure; return { configured: true, subscription }; },
     planNameForSubscription: sub => sub?.plan || 'Free',
-    subscriptionAmount: () => ({ amount: 0, currency: 'USD' }),
+    subscriptionPrice: () => ({ amount: 0, currency: 'USD' }),
+    subscriptionCycle: () => ({ cycleStart: '', cycleEnd: '' }),
+    subscriptionHasFoundingDiscount: () => false,
+    adminForShop: async () => ({}),
     sendBillingStateToTagioo: async (_c, state) => sent.push(state),
     db: { storeConnection: {
       update: async ({ data }) => { connection = { ...connection, ...data }; return connection; },

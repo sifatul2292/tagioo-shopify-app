@@ -1,10 +1,14 @@
 import crypto from "node:crypto";
 import db from "./db.server";
+import { unauthenticated } from "./shopify.server";
 import {
   fetchActiveSubscription,
   planNameForSubscription,
   shopifyBillingEnabled,
   shopifyPlanSelectionUrl,
+  subscriptionCycle,
+  subscriptionHasFoundingDiscount,
+  subscriptionPrice,
 } from "./partner-api.server";
 
 const baseUrl = String(process.env.TAGIOO_API_URL || "https://tagioo.com").replace(/\/$/, "");
@@ -14,9 +18,10 @@ const RECONCILE_MS = 6 * 60 * 60_000;
 let reconciliationRunning = false;
 const pendingBillingSyncs = new Map();
 
-function subscriptionAmount(subscription) {
-  const price = (subscription?.items || []).find((item) => item.price?.__typename === "FlatRatePrice")?.price;
-  return { amount: Number(price?.amount || 0), currency: price?.currency || "USD" };
+// Background syncs (reconciliation, webhooks) have no request session.
+async function adminForShop(shop) {
+  const { admin } = await unauthenticated.admin(shop);
+  return admin;
 }
 
 async function sendBillingStateToTagioo(connection, state, timeoutMs = 10_000) {
@@ -77,6 +82,7 @@ export async function disconnectShopifyBilling(connection, { retryDelayMs = 1_00
 }
 
 export function syncShopifyBilling(connection, options = {}) {
+  // options.admin: the request's Admin API client, when there is one.
   if (!connection) return Promise.resolve({ configured: false, plan: "Free" });
   if (pendingBillingSyncs.has(connection.shop)) return pendingBillingSyncs.get(connection.shop);
   const pending = syncShopifyBillingState(connection, options).finally(() => pendingBillingSyncs.delete(connection.shop));
@@ -84,7 +90,8 @@ export function syncShopifyBilling(connection, options = {}) {
   return pending;
 }
 
-async function syncShopifyBillingState(connection, { force = false } = {}) {
+async function syncShopifyBillingState(connection, options = {}) {
+  const { force = false } = options;
   if (!connection || !connection.shopId || !shopifyBillingEnabled()) {
     return { configured: false, plan: connection?.billingPlan || "Free" };
   }
@@ -94,7 +101,8 @@ async function syncShopifyBillingState(connection, { force = false } = {}) {
   }
 
   try {
-    const { configured, subscription } = await fetchActiveSubscription(connection.shopId);
+    const admin = options.admin || await adminForShop(connection.shop);
+    const { configured, subscription } = await fetchActiveSubscription(admin);
     if (!configured) return { configured: false, plan: connection.billingPlan || "Free" };
     const now = new Date();
     const plan = planNameForSubscription(subscription);
@@ -115,17 +123,18 @@ async function syncShopifyBillingState(connection, { force = false } = {}) {
       if (!graceExpired) return { configured: true, plan: connection.billingPlan, grace: true };
     }
 
-    const cycle = subscription?.currentBillingCycle || {};
-    const price = subscriptionAmount(subscription);
+    const cycle = subscriptionCycle(subscription);
+    const price = subscriptionPrice(subscription);
     const state = {
       plan,
       status: plan === "Free" ? "free" : "active",
-      billingPeriod: subscription?.billingPeriod || "",
-      cycleStart: cycle.startTime || "",
-      cycleEnd: cycle.endTime || subscription?.trialEndsAt || "",
-      cancelAtEndOfCycle: Boolean(subscription?.cancelAtEndOfCycle),
+      billingPeriod: subscription ? "EVERY_30_DAYS" : "",
+      cycleStart: cycle.cycleStart,
+      cycleEnd: cycle.cycleEnd,
+      cancelAtEndOfCycle: false,
       amount: price.amount,
       currency: price.currency,
+      founding: subscriptionHasFoundingDiscount(subscription),
     };
     // Tagioo may resize the workspace's container before it answers a plan change.
     await sendBillingStateToTagioo(connection, state, 30_000);

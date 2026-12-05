@@ -14,6 +14,7 @@ test("app loader renders saved state without waiting for billing", async () => {
     db: { storeConnection: { findUnique: async () => connection } },
     billingView: () => ({ plan: "Free" }),
     tagiooAccountLinks: () => ({}),
+    shopifyBillingEnabled: () => false, PLAN_PRICES_USD: {}, fetchBillingOffer: async () => null,
     tagiooDashboardUrl: () => "",
     fetchTagiooWorkspace: async () => { throw new Error("connected stores must not look up the workspace"); },
     syncShopifyBilling: () => { syncing = true; return new Promise(() => {}); },
@@ -36,6 +37,7 @@ test("plan approval return renders refreshed confirmed billing state", async () 
     db: { storeConnection: { findUnique: async () => connection } },
     billingView: value => ({ plan: value.billingPlan }),
     tagiooAccountLinks: () => ({}),
+    shopifyBillingEnabled: () => false, PLAN_PRICES_USD: {}, fetchBillingOffer: async () => null,
     tagiooDashboardUrl: () => "",
     fetchTagiooWorkspace: async () => { throw new Error("connected stores must not look up the workspace"); },
     syncShopifyBilling: async (_, { force }) => {
@@ -44,6 +46,6 @@ test("plan approval return renders refreshed confirmed billing state", async () 
       connection = { ...connection, billingPlan: "Starter" };
     },
   });
-  const result = await loader({ request: { url: "https://app.example/app?plan_handle=starter" } });
+  const result = await loader({ request: { url: "https://app.example/app?billing=approved&charge_id=123" } });
   assert.equal(result.billing.plan, "Starter");
 });
