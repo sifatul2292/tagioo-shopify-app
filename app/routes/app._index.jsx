@@ -493,8 +493,7 @@ export default function Index() {
                   <s-button variant="tertiary" onClick={() => setAddingContainer(true)}>Add a new container for this store instead</s-button>
                 ) : (
                   <s-banner tone={connectable.length ? "info" : "warning"} heading="Container limit reached">
-                    Your Tagioo {workspace.plan || "current"} plan includes {workspace.containerLimit} {workspace.containerLimit === 1 ? "container" : "containers"}, and this workspace already uses {workspace.containersUsed}. To add a container for this store, choose a larger plan in Shopify.
-                    {billing.enabled ? <> <s-link href={billing.planSelectionUrl} target="_top">View or change Shopify plan</s-link></> : null}
+                    Your Tagioo {workspace.plan || "current"} plan includes {workspace.containerLimit} {workspace.containerLimit === 1 ? "container" : "containers"}, and this workspace already uses {workspace.containersUsed}. To add a container for this store, first move this workspace to a larger plan from a store already connected to it, or from the Tagioo dashboard.
                   </s-banner>
                 )}
                 {dashboardButton}

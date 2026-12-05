@@ -111,7 +111,7 @@ test("a timed-out disconnect names Tagioo, not Shopify, and keeps the store conn
 test("the container form is hidden at the plan's container limit, with an upgrade note", () => {
   assert.match(source, /const showContainerForm = canAddContainer && \(addingContainer \|\| connectable\.length === 0\);/);
   assert.match(source, /heading="Container limit reached"/);
-  assert.match(source, /choose a larger plan in Shopify/);
+  assert.match(source, /move this workspace to a larger plan/);
   assert.match(source, /Use a different Tagioo account/);
   // A container serving another website gets no Connect button, only a note.
   assert.match(source, /`Set up for your \$\{container\.otherSiteLabel\} site`/);
