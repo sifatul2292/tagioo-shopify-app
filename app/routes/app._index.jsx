@@ -286,6 +286,12 @@ export default function Index() {
     else if (planFetcher.data?.error) shopify.toast.show(planFetcher.data.error, { isError: true });
   }, [planFetcher.data, shopify]);
   const planBilling = planFetcher.data?.billing;
+  const currentPlan = (planBilling || billing).plan || "Free";
+  const planSection = (
+    <s-section heading={currentPlan === "Free" ? "Choose your plan" : "Your plan"}>
+      {renderPlanSection({ billing: planBilling || billing, offer, prices, planFetcher })}
+    </s-section>
+  );
 
   useEffect(() => {
     if (fetcher.data?.message) shopify.toast.show(fetcher.data.message);
@@ -393,7 +399,8 @@ export default function Index() {
   const createError = fetcher.data?.error && fetcher.data.failedIntent === "create-container" ? fetcher.data.error : "";
 
   return (
-    <s-page heading="Tagioo Server-Side Tracking">
+    <s-page heading="Tagioo Server-Side Tracking" inlineSize={connection ? "large" : "base"}>
+      {connection && currentPlan === "Free" ? planSection : null}
       <s-section heading={connection ? "Tracking is connected" : workspace.linked ? "Connect this Shopify store" : "Set up Tagioo for this store"}>
         {connection ? (
           <s-stack direction="block" gap="base">
@@ -413,7 +420,6 @@ export default function Index() {
             <s-paragraph><s-text>Measurement ID: </s-text>{connection.measurementId}</s-paragraph>
             {setupComplete ? <s-paragraph><s-text color="subdued">{hostOf(connection.trackingDomain)} is live and its server container template has been downloaded. Verify incoming events after importing and publishing the template in GTM.</s-text></s-paragraph> : null}
             <s-paragraph><s-text>Last backend order: </s-text>{connection.lastOrderAt ? new Date(connection.lastOrderAt).toLocaleString() : "Waiting for the first paid order"}</s-paragraph>
-            {renderPlanSection({ billing: planBilling || billing, offer, prices, planFetcher })}
             <fetcher.Form method="post">
               <input type="hidden" name="intent" value="disconnect" />
               <s-button type="submit" tone="critical" variant="secondary" {...(busyIntent === "disconnect" ? { loading: true } : {})}>Disconnect</s-button>
@@ -539,6 +545,8 @@ export default function Index() {
         )}
       </s-section>
 
+      {connection && currentPlan !== "Free" ? planSection : null}
+
       {connection && connectedContainer && !setupComplete ? (
         <s-section heading="Finish setup">
           <s-stack direction="block" gap="base">
@@ -633,11 +641,13 @@ const PLAN_DETAILS = {
   },
 };
 const RECOMMENDED_PLAN = "Pro";
+// Three equal columns when there is room, otherwise one plan per row (never 2 + 1).
+const THREE_COLUMNS = "@container (inline-size > 720px) 1fr 1fr 1fr, 1fr";
 
 // struck: regular price shown crossed out next to the offer price.
 function planPriceLines({ price, founding, handover }) {
   if (handover) return { struck: "", big: "$0 for now", small: `No charge until ${new Date(handover.paidThrough).toLocaleDateString()}, then $${price}/month` };
-  if (founding) return { struck: `$${price}`, big: `$${founding.firstMonthUsd} first month`, small: `then $${price}/month` };
+  if (founding) return { struck: `$${price}`, big: `$${founding.firstMonthUsd} for your first month`, small: `then $${price}/month from month 2` };
   return { struck: "", big: `$${price}/month`, small: "Billed by Shopify" };
 }
 
@@ -659,8 +669,8 @@ function renderPlanSection({ billing, offer, prices, planFetcher }) {
           {`Nothing is charged until ${new Date(handover.paidThrough).toLocaleDateString()}, the end of the time you already paid for. After that Shopify bills the regular monthly price, and your tagioo.com card subscription stops renewing. Approve it once below.`}
         </s-banner>
       ) : founding ? (
-        <s-banner tone="success" heading={`Founding offer: your first month is $${founding.firstMonthUsd} on any plan`}>
-          Pick the plan that fits your store. The discount is applied automatically on Shopify&apos;s approval page; from month two you pay the regular price. Change or cancel anytime.
+        <s-banner tone="success" heading={`Founding offer: $${founding.firstMonthUsd} for your first month on any plan`}>
+          {`Pay $${founding.firstMonthUsd} today for your first 30 days. From month two, Shopify bills the plan's regular monthly price. Change plans or cancel anytime.`}
         </s-banner>
       ) : (
         <s-banner tone="info" heading="Choose a plan for this store">
@@ -670,14 +680,34 @@ function renderPlanSection({ billing, offer, prices, planFetcher }) {
       {billing.lastError ? <s-banner tone="critical" heading="Billing status could not be refreshed">Try again shortly or contact Tagioo support before changing plans.</s-banner> : null}
       {billing.enabled ? (
         <>
-          <s-grid gridTemplateColumns="repeat(auto-fit, minmax(240px, 1fr))" gap="base">
+          {founding ? (
+            <s-query-container>
+              <s-grid gridTemplateColumns={THREE_COLUMNS} gap="base">
+                {[
+                  ["Step 1", "Pick a plan below", "Approve it once on Shopify's page. No card for Tagioo."],
+                  ["Month 1", `$${founding.firstMonthUsd}`, "Charged today on your Shopify bill."],
+                  ["Month 2 onward", `${Object.values(prices).map((price) => `$${price}`).join(", ").replace(/, ([^,]*)$/, " or $1")} a month`, "The regular price of the plan you pick."],
+                ].map(([label, value, note]) => (
+                  <s-box key={label} padding="base" borderRadius="base" border="base" background="subdued">
+                    <s-stack direction="block" gap="small-200">
+                      <s-text color="subdued">{label}</s-text>
+                      <s-text type="strong">{value}</s-text>
+                      <s-text color="subdued">{note}</s-text>
+                    </s-stack>
+                  </s-box>
+                ))}
+              </s-grid>
+            </s-query-container>
+          ) : null}
+          <s-query-container>
+          <s-grid gridTemplateColumns={THREE_COLUMNS} gap="base">
             {Object.entries(prices).map(([plan, price]) => {
               const details = PLAN_DETAILS[plan] || { limits: "", forWho: "", features: [] };
               const isCurrent = current === plan;
               const isRecommended = recommended === plan;
               const { struck, big, small } = planPriceLines({ price, founding, handover });
               return (
-                <s-box key={plan} padding="base" borderRadius="base" border={isRecommended ? "large strong" : "base"} background={isRecommended ? "subdued" : "base"}>
+                <s-box key={plan} padding="base" borderRadius="base" border={isRecommended ? "large strong" : "base"} background="base">
                   <planFetcher.Form method="post">
                     <input type="hidden" name="intent" value="choose-plan" />
                     <input type="hidden" name="plan" value={plan} />
@@ -714,8 +744,9 @@ function renderPlanSection({ billing, offer, prices, planFetcher }) {
               );
             })}
           </s-grid>
+          </s-query-container>
           <s-text color="subdued">
-            Not sure? Start with the plan that covers the ad platforms you use today; you can upgrade or downgrade here at any time. Events are the page views, product views, add-to-carts, checkouts and purchases Tagioo sends to your ad platforms. Billed on your Shopify invoice; Tagioo never asks for a card.
+            Not sure which plan? Pro fits most stores advertising on more than one platform; you can switch plans here at any time. Events are the page views, product views, add-to-carts, checkouts and purchases Tagioo sends to your ad platforms. Billed on your Shopify invoice; Tagioo never asks for a card.
           </s-text>
           {current !== "Free" ? (
             <planFetcher.Form method="post">
