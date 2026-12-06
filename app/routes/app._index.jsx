@@ -108,7 +108,7 @@ export const action = async ({ request }) => {
         // The merchant cancelled here, so skip the missing-charge grace period.
         await syncShopifyBilling(connection, { force: true, admin, cancelled: true }).catch(() => {});
         const updated = await db.storeConnection.findUnique({ where: { shop: session.shop } });
-        return { ok: true, message: "Moved to the Free plan.", billing: billingView(updated, session.shop) };
+        return { ok: true, message: "Plan cancelled. Tracking is paused until you choose a plan.", billing: billingView(updated, session.shop) };
       }
       if (!PLAN_PRICES_USD[plan]) return { ok: false, error: "Choose Starter, Pro or Enterprise." };
       if (planNameForSubscription(subscription) === plan) return { ok: false, error: `This store is already on ${plan}.` };
@@ -645,6 +645,7 @@ const RECOMMENDED_PLAN = "Pro";
 const PLAN_CSS = `
 .tg-plans-head{text-align:center;margin:4px 0 20px}
 .tg-plans-pill{display:inline-flex;align-items:center;gap:6px;background:#e3f1df;color:#0c5132;border-radius:999px;padding:4px 12px;font-size:12px;font-weight:600;margin-bottom:12px}
+.tg-plans-pill--warn{background:#ffefd5;color:#5e4200}
 .tg-plans-title{font-size:20px;font-weight:650;color:#303030;margin:0 0 6px}
 .tg-plans-sub{font-size:13px;color:#616161;margin:0 auto;max-width:560px}
 .tg-plans-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;align-items:stretch;padding-top:10px}
@@ -682,12 +683,20 @@ function planPriceLines({ price, founding, handover }) {
   return { amount: `$${price}`, per: "/ month", then: "" };
 }
 
-function planHeader({ current, billing, founding, handover }) {
+function planHeader({ current, billing, founding, handover, paused }) {
   if (current !== "Free") {
     return {
       pill: "",
       title: `You're on ${current}`,
       sub: `Billed by Shopify${billing.cycleEnd ? `; next charge ${new Date(billing.cycleEnd).toLocaleDateString()}` : ""}. Switch plans or cancel anytime.`,
+    };
+  }
+  if (paused) {
+    return {
+      pill: "Tracking paused",
+      warn: true,
+      title: "Choose a plan to resume tracking",
+      sub: "Your paid plan was cancelled, so Tagioo is not sending events to your ad platforms. Pick a plan to turn tracking back on; Shopify bills the regular monthly price.",
     };
   }
   if (handover) {
@@ -716,15 +725,16 @@ function renderPlanSection({ billing, offer, prices, planFetcher }) {
   const busyPlan = planFetcher.state !== "idle" ? planFetcher.formData?.get("plan") : "";
   const handover = current === "Free" ? offer?.handover : null;
   const founding = current === "Free" && !handover ? offer?.founding : null;
+  const paused = current === "Free" && !handover && Boolean(offer?.paused);
   // A plan carried over from tagioo.com is the natural pick; otherwise Pro.
   const recommended = current !== "Free" ? "" : handover?.plan || RECOMMENDED_PLAN;
-  const header = planHeader({ current, billing, founding, handover });
+  const header = planHeader({ current, billing, founding, handover, paused });
   return (
     <s-stack direction="block" gap="base">
       <style>{PLAN_CSS}</style>
       {billing.lastError ? <s-banner tone="critical" heading="Billing status could not be refreshed">Try again shortly or contact Tagioo support before changing plans.</s-banner> : null}
       <div className="tg-plans-head">
-        {header.pill ? <span className="tg-plans-pill">{header.pill}</span> : null}
+        {header.pill ? <span className={`tg-plans-pill${header.warn ? " tg-plans-pill--warn" : ""}`}>{header.pill}</span> : null}
         <p className="tg-plans-title">{header.title}</p>
         <p className="tg-plans-sub">{header.sub}</p>
       </div>
@@ -739,7 +749,8 @@ function renderPlanSection({ billing, offer, prices, planFetcher }) {
               const label = isCurrent ? "Current plan"
                 : handover ? `Move ${plan} to Shopify`
                   : founding ? `Start ${plan} for $${founding.firstMonthUsd}`
-                    : current === "Free" ? `Choose ${plan}` : `Switch to ${plan}`;
+                    : paused ? `Resume with ${plan}`
+                      : current === "Free" ? `Choose ${plan}` : `Switch to ${plan}`;
               return (
                 <div key={plan} className={`tg-plan${isRecommended || isCurrent ? " tg-plan--rec" : ""}`}>
                   {isCurrent ? <span className="tg-plan-tag tg-plan-tag--current">Current plan</span>
@@ -785,11 +796,32 @@ function renderPlanSection({ billing, offer, prices, planFetcher }) {
             Billed by Shopify · Change plan or cancel anytime · Events are the page views, product views, add-to-carts, checkouts and purchases sent to your ad platforms
           </p>
           {current !== "Free" ? (
-            <planFetcher.Form method="post">
-              <input type="hidden" name="intent" value="choose-plan" />
-              <input type="hidden" name="plan" value="Free" />
-              <s-button type="submit" variant="tertiary" {...(busyPlan === "Free" ? { loading: true } : {})}>Cancel paid plan</s-button>
-            </planFetcher.Form>
+            <>
+              <s-button variant="tertiary" tone="critical" commandFor="tg-cancel-plan" command="--show" {...(busyPlan === "Free" ? { loading: true } : {})}>
+                Cancel paid plan
+              </s-button>
+              <s-modal id="tg-cancel-plan" heading={`Cancel your ${current} plan?`}>
+                <s-stack direction="block" gap="base">
+                  <s-paragraph>
+                    Tagioo stops tracking for this store right away. No more server-side events go to Meta, Google Ads or TikTok, so your ad platforms will see fewer conversions.
+                  </s-paragraph>
+                  <s-paragraph>
+                    Shopify won&apos;t charge you again. You can choose a plan here at any time to resume tracking; the regular monthly price applies.
+                  </s-paragraph>
+                </s-stack>
+                <s-button
+                  slot="primary-action"
+                  variant="primary"
+                  tone="critical"
+                  commandFor="tg-cancel-plan"
+                  command="--hide"
+                  onClick={() => planFetcher.submit({ intent: "choose-plan", plan: "Free" }, { method: "post" })}
+                >
+                  Cancel plan and pause tracking
+                </s-button>
+                <s-button slot="secondary-actions" commandFor="tg-cancel-plan" command="--hide">Keep my plan</s-button>
+              </s-modal>
+            </>
           ) : null}
         </>
       ) : null}
