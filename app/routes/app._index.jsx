@@ -288,7 +288,7 @@ export default function Index() {
   const planBilling = planFetcher.data?.billing;
   const currentPlan = (planBilling || billing).plan || "Free";
   const planSection = (
-    <s-section heading={currentPlan === "Free" ? "Choose your plan" : "Your plan"}>
+    <s-section accessibilityLabel={currentPlan === "Free" ? "Choose your plan" : "Your plan"}>
       {renderPlanSection({ billing: planBilling || billing, offer, prices, planFetcher })}
     </s-section>
   );
@@ -606,34 +606,32 @@ export default function Index() {
 // What each plan includes, matching tagioo.com/pricing.
 const PLAN_DETAILS = {
   Starter: {
-    limits: "500,000 events a month · 1 tracking container",
-    forWho: "For a store starting server-side tracking on one site.",
+    forWho: "For one store starting server-side tracking.",
+    stats: ["500,000 events / month", "1 tracking container"],
     features: [
-      "Meta Conversions API, full funnel, deduplicated",
-      "Google Ads and TikTok conversions from your server",
+      "Meta Conversions API, deduplicated",
+      "Google Ads & TikTok server conversions",
       "Server-side purchase recovery",
       "Cookie life extension",
-      "Your own tracking domain with SSL",
-      "Live dashboard and event logs",
+      "Own tracking domain with SSL",
+      "Live dashboard & event logs",
     ],
   },
   Pro: {
-    limits: "2,000,000 events a month · up to 3 tracking containers",
-    forWho: "Best for stores running Meta, Google and TikTok ads together.",
+    forWho: "For stores running Meta, Google and TikTok ads together.",
+    stats: ["2,000,000 events / month", "Up to 3 tracking containers"],
     features: [
       "Everything in Starter",
-      "Up to 3 tracking containers",
       "Offline conversions to Meta",
       "Bot filtering for cleaner ad data",
-      "Advanced reports and tracking diagnostics",
+      "Advanced reports & diagnostics",
     ],
   },
   Enterprise: {
-    limits: "5,000,000 events a month · up to 5 tracking containers",
-    forWho: "For agencies and high-volume stores with several brands.",
+    forWho: "For agencies and high-volume, multi-brand stores.",
+    stats: ["5,000,000 events / month", "Up to 5 tracking containers"],
     features: [
       "Everything in Pro",
-      "Up to 5 tracking containers",
       "Separate workspace per container",
       "Container status monitoring",
       "Guided GTM setup",
@@ -641,14 +639,76 @@ const PLAN_DETAILS = {
   },
 };
 const RECOMMENDED_PLAN = "Pro";
-// Three equal columns when there is room, otherwise one plan per row (never 2 + 1).
-const THREE_COLUMNS = "@container (inline-size > 720px) 1fr 1fr 1fr, 1fr";
 
-// struck: regular price shown crossed out next to the offer price.
+// Pricing cards in the style of Shopify admin (Polaris colours and radii).
+// Plain CSS because Polaris web components have no large price type.
+const PLAN_CSS = `
+.tg-plans-head{text-align:center;margin:4px 0 20px}
+.tg-plans-pill{display:inline-flex;align-items:center;gap:6px;background:#e3f1df;color:#0c5132;border-radius:999px;padding:4px 12px;font-size:12px;font-weight:600;margin-bottom:12px}
+.tg-plans-title{font-size:20px;font-weight:650;color:#303030;margin:0 0 6px}
+.tg-plans-sub{font-size:13px;color:#616161;margin:0 auto;max-width:560px}
+.tg-plans-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;align-items:stretch;padding-top:10px}
+@media (max-width:760px){.tg-plans-grid{grid-template-columns:1fr}}
+.tg-plan{position:relative;display:flex;flex-direction:column;gap:16px;background:#fff;border:1px solid #e3e3e3;border-radius:12px;padding:20px}
+.tg-plan--rec{border:2px solid #303030;padding:19px;box-shadow:0 4px 16px rgba(0,0,0,.08)}
+.tg-plan-tag{position:absolute;top:-11px;left:50%;transform:translateX(-50%);background:#303030;color:#fff;font-size:11px;font-weight:600;border-radius:999px;padding:3px 10px;white-space:nowrap}
+.tg-plan-tag--current{background:#29845a}
+.tg-plan-name{font-size:15px;font-weight:650;color:#303030;margin:0}
+.tg-plan-desc{font-size:13px;color:#616161;margin:4px 0 0;min-height:36px}
+.tg-plan-price{display:flex;align-items:baseline;gap:6px;flex-wrap:wrap}
+.tg-plan-amount{font-size:34px;font-weight:700;letter-spacing:-.5px;color:#303030;line-height:1}
+.tg-plan-per{font-size:13px;color:#616161}
+.tg-plan-then{font-size:13px;color:#616161;margin-top:6px;min-height:18px}
+.tg-plan-hr{border:0;border-top:1px solid #ebebeb;margin:0}
+.tg-plan-stats{display:flex;flex-direction:column;gap:4px;font-size:13px;font-weight:600;color:#303030}
+.tg-plan-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.tg-plan-list li{display:flex;gap:8px;align-items:flex-start;font-size:13px;color:#303030;line-height:20px}
+.tg-plan-list svg{flex:none}
+.tg-plans-foot{text-align:center;font-size:12px;color:#616161;margin:18px 0 0}
+`;
+
+function CheckIcon() {
+  return (
+    <svg width="20" height="20" viewBox="0 0 20 20" fill="#29845a" aria-hidden="true">
+      <path d="M15.78 5.97a.75.75 0 0 1 0 1.06l-6.5 6.5a.75.75 0 0 1-1.06 0l-3.5-3.5a.75.75 0 1 1 1.06-1.06l2.97 2.97 5.97-5.97a.75.75 0 0 1 1.06 0Z" />
+    </svg>
+  );
+}
+
+// amount + per: the big price; then: the line under it.
 function planPriceLines({ price, founding, handover }) {
-  if (handover) return { struck: "", big: "$0 for now", small: `No charge until ${new Date(handover.paidThrough).toLocaleDateString()}, then $${price}/month` };
-  if (founding) return { struck: `$${price}`, big: `$${founding.firstMonthUsd} for your first month`, small: `then $${price}/month from month 2` };
-  return { struck: "", big: `$${price}/month`, small: "Billed by Shopify" };
+  if (handover) return { amount: "$0", per: "for now", then: `No charge until ${new Date(handover.paidThrough).toLocaleDateString()}, then $${price}/month` };
+  if (founding) return { amount: `$${founding.firstMonthUsd}`, per: "first month", then: `Then $${price}/month` };
+  return { amount: `$${price}`, per: "/ month", then: "" };
+}
+
+function planHeader({ current, billing, founding, handover }) {
+  if (current !== "Free") {
+    return {
+      pill: "",
+      title: `You're on ${current}`,
+      sub: `Billed by Shopify${billing.cycleEnd ? `; next charge ${new Date(billing.cycleEnd).toLocaleDateString()}` : ""}. Switch plans or cancel anytime.`,
+    };
+  }
+  if (handover) {
+    return {
+      pill: "Plan carried over from tagioo.com",
+      title: `Keep your ${handover.plan} plan`,
+      sub: `Nothing is charged until ${new Date(handover.paidThrough).toLocaleDateString()}, the end of the time you already paid for. Then Shopify bills the regular monthly price and your tagioo.com card subscription stops renewing.`,
+    };
+  }
+  if (founding) {
+    return {
+      pill: `★ Founding offer · $${founding.firstMonthUsd} first month`,
+      title: "Choose your plan",
+      sub: `Your first month is $${founding.firstMonthUsd} on any plan. After that, the regular monthly price on your Shopify bill. Cancel anytime.`,
+    };
+  }
+  return {
+    pill: "",
+    title: "Choose your plan",
+    sub: "Your first 15,000 events in each 30-day cycle are included while you decide. Tracking pauses at that limit until you choose a plan.",
+  };
 }
 
 function renderPlanSection({ billing, offer, prices, planFetcher }) {
@@ -658,96 +718,72 @@ function renderPlanSection({ billing, offer, prices, planFetcher }) {
   const founding = current === "Free" && !handover ? offer?.founding : null;
   // A plan carried over from tagioo.com is the natural pick; otherwise Pro.
   const recommended = current !== "Free" ? "" : handover?.plan || RECOMMENDED_PLAN;
+  const header = planHeader({ current, billing, founding, handover });
   return (
     <s-stack direction="block" gap="base">
-      {current !== "Free" ? (
-        <s-banner tone="success" heading={`Tagioo ${current} plan is active`}>
-          {`Billed by Shopify${billing.cycleEnd ? `; next charge ${new Date(billing.cycleEnd).toLocaleDateString()}` : ""}. You can switch plans below at any time.`}
-        </s-banner>
-      ) : handover ? (
-        <s-banner tone="success" heading={`Your ${handover.plan} plan from tagioo.com carries over`}>
-          {`Nothing is charged until ${new Date(handover.paidThrough).toLocaleDateString()}, the end of the time you already paid for. After that Shopify bills the regular monthly price, and your tagioo.com card subscription stops renewing. Approve it once below.`}
-        </s-banner>
-      ) : founding ? (
-        <s-banner tone="success" heading={`Founding offer: $${founding.firstMonthUsd} for your first month on any plan`}>
-          {`Pay $${founding.firstMonthUsd} today for your first 30 days. From month two, Shopify bills the plan's regular monthly price. Change plans or cancel anytime.`}
-        </s-banner>
-      ) : (
-        <s-banner tone="info" heading="Choose a plan for this store">
-          Your first 15,000 events in each 30-day cycle are included while you decide. Tracking pauses at that limit until you choose a plan.
-        </s-banner>
-      )}
+      <style>{PLAN_CSS}</style>
       {billing.lastError ? <s-banner tone="critical" heading="Billing status could not be refreshed">Try again shortly or contact Tagioo support before changing plans.</s-banner> : null}
+      <div className="tg-plans-head">
+        {header.pill ? <span className="tg-plans-pill">{header.pill}</span> : null}
+        <p className="tg-plans-title">{header.title}</p>
+        <p className="tg-plans-sub">{header.sub}</p>
+      </div>
       {billing.enabled ? (
         <>
-          {founding ? (
-            <s-query-container>
-              <s-grid gridTemplateColumns={THREE_COLUMNS} gap="base">
-                {[
-                  ["Step 1", "Pick a plan below", "Approve it once on Shopify's page. No card for Tagioo."],
-                  ["Month 1", `$${founding.firstMonthUsd}`, "Charged today on your Shopify bill."],
-                  ["Month 2 onward", `${Object.values(prices).map((price) => `$${price}`).join(", ").replace(/, ([^,]*)$/, " or $1")} a month`, "The regular price of the plan you pick."],
-                ].map(([label, value, note]) => (
-                  <s-box key={label} padding="base" borderRadius="base" border="base" background="subdued">
-                    <s-stack direction="block" gap="small-200">
-                      <s-text color="subdued">{label}</s-text>
-                      <s-text type="strong">{value}</s-text>
-                      <s-text color="subdued">{note}</s-text>
-                    </s-stack>
-                  </s-box>
-                ))}
-              </s-grid>
-            </s-query-container>
-          ) : null}
-          <s-query-container>
-          <s-grid gridTemplateColumns={THREE_COLUMNS} gap="base">
+          <div className="tg-plans-grid">
             {Object.entries(prices).map(([plan, price]) => {
-              const details = PLAN_DETAILS[plan] || { limits: "", forWho: "", features: [] };
+              const details = PLAN_DETAILS[plan] || { forWho: "", stats: [], features: [] };
               const isCurrent = current === plan;
               const isRecommended = recommended === plan;
-              const { struck, big, small } = planPriceLines({ price, founding, handover });
+              const { amount, per, then } = planPriceLines({ price, founding, handover });
+              const label = isCurrent ? "Current plan"
+                : handover ? `Move ${plan} to Shopify`
+                  : founding ? `Start ${plan} for $${founding.firstMonthUsd}`
+                    : current === "Free" ? `Choose ${plan}` : `Switch to ${plan}`;
               return (
-                <s-box key={plan} padding="base" borderRadius="base" border={isRecommended ? "large strong" : "base"} background="base">
+                <div key={plan} className={`tg-plan${isRecommended || isCurrent ? " tg-plan--rec" : ""}`}>
+                  {isCurrent ? <span className="tg-plan-tag tg-plan-tag--current">Current plan</span>
+                    : isRecommended ? <span className="tg-plan-tag">{handover ? "Your tagioo.com plan" : "Recommended"}</span> : null}
+                  <div>
+                    <p className="tg-plan-name">{plan}</p>
+                    <p className="tg-plan-desc">{details.forWho}</p>
+                  </div>
+                  <div>
+                    <div className="tg-plan-price">
+                      <span className="tg-plan-amount">{amount}</span>
+                      <span className="tg-plan-per">{per}</span>
+                    </div>
+                    <div className="tg-plan-then">{then}</div>
+                  </div>
                   <planFetcher.Form method="post">
                     <input type="hidden" name="intent" value="choose-plan" />
                     <input type="hidden" name="plan" value={plan} />
-                    <s-stack direction="block" gap="base">
-                      <s-stack direction="inline" gap="small-200" alignItems="center">
-                        <s-heading>{plan}</s-heading>
-                        {isCurrent ? <s-badge tone="success">Current plan</s-badge> : null}
-                        {!isCurrent && isRecommended ? <s-badge tone="info">{handover ? "Your tagioo.com plan" : "Recommended"}</s-badge> : null}
-                      </s-stack>
-                      <s-stack direction="block" gap="none">
-                        <s-paragraph>
-                          {struck ? <><s-text type="redundant" color="subdued">{struck}</s-text>{" "}</> : null}
-                          <s-text type="strong">{big}</s-text>
-                        </s-paragraph>
-                        <s-text color="subdued">{small}</s-text>
-                      </s-stack>
-                      <s-button
-                        type="submit"
-                        variant={isRecommended ? "primary" : "secondary"}
-                        {...(isCurrent || (busyPlan && busyPlan !== plan) ? { disabled: true } : {})}
-                        {...(busyPlan === plan ? { loading: true } : {})}
-                      >
-                        {isCurrent ? "Current plan" : handover ? `Move ${plan} to Shopify` : founding ? `Start ${plan} for $${founding.firstMonthUsd}` : current === "Free" ? `Choose ${plan}` : `Switch to ${plan}`}
-                      </s-button>
-                      <s-divider />
-                      <s-text type="strong">{details.limits}</s-text>
-                      <s-text color="subdued">{details.forWho}</s-text>
-                      <s-unordered-list>
-                        {details.features.map((feature) => <s-list-item key={feature}>{feature}</s-list-item>)}
-                      </s-unordered-list>
-                    </s-stack>
+                    <s-button
+                      type="submit"
+                      inlineSize="fill"
+                      variant={isRecommended ? "primary" : "secondary"}
+                      {...(isCurrent || (busyPlan && busyPlan !== plan) ? { disabled: true } : {})}
+                      {...(busyPlan === plan ? { loading: true } : {})}
+                    >
+                      {label}
+                    </s-button>
                   </planFetcher.Form>
-                </s-box>
+                  <hr className="tg-plan-hr" />
+                  <div className="tg-plan-stats">
+                    {details.stats.map((stat) => <span key={stat}>{stat}</span>)}
+                  </div>
+                  <ul className="tg-plan-list">
+                    {details.features.map((feature) => (
+                      <li key={feature}><CheckIcon /><span>{feature}</span></li>
+                    ))}
+                  </ul>
+                </div>
               );
             })}
-          </s-grid>
-          </s-query-container>
-          <s-text color="subdued">
-            Not sure which plan? Pro fits most stores advertising on more than one platform; you can switch plans here at any time. Events are the page views, product views, add-to-carts, checkouts and purchases Tagioo sends to your ad platforms. Billed on your Shopify invoice; Tagioo never asks for a card.
-          </s-text>
+          </div>
+          <p className="tg-plans-foot">
+            Billed by Shopify · Change plan or cancel anytime · Events are the page views, product views, add-to-carts, checkouts and purchases sent to your ad platforms
+          </p>
           {current !== "Free" ? (
             <planFetcher.Form method="post">
               <input type="hidden" name="intent" value="choose-plan" />
