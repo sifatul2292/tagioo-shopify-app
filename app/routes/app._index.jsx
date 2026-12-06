@@ -287,6 +287,7 @@ export default function Index() {
   }, [planFetcher.data, shopify]);
   const planBilling = planFetcher.data?.billing;
   const currentPlan = (planBilling || billing).plan || "Free";
+  const trackingPaused = currentPlan === "Free" && !offer?.handover ? pausedReason(offer) : "";
   const planSection = (
     <s-section accessibilityLabel={currentPlan === "Free" ? "Choose your plan" : "Your plan"}>
       {renderPlanSection({ billing: planBilling || billing, offer, prices, planFetcher })}
@@ -401,12 +402,18 @@ export default function Index() {
   return (
     <s-page heading="Tagioo Server-Side Tracking" inlineSize={connection ? "large" : "base"}>
       {connection && currentPlan === "Free" ? planSection : null}
-      <s-section heading={connection ? "Tracking is connected" : workspace.linked ? "Connect this Shopify store" : "Set up Tagioo for this store"}>
+      <s-section heading={connection ? (trackingPaused ? "Tracking is paused" : "Tracking is connected") : workspace.linked ? "Connect this Shopify store" : "Set up Tagioo for this store"}>
         {connection ? (
           <s-stack direction="block" gap="base">
             {containerMissing ? (
               <s-banner tone="critical" heading="This store has no Tagioo container">
                 Its tracking settings do not belong to a container in your Tagioo workspace, so its events and purchases cannot appear in your Event Logs. Disconnect, then add a tracking container for this store.
+              </s-banner>
+            ) : trackingPaused ? (
+              <s-banner tone="warning" heading="No events are being sent">
+                {trackingPaused === "limit"
+                  ? "This store used its 15,000 free events for this 30-day cycle. Choose a plan above to resume tracking."
+                  : "This store's paid plan ended. Choose a plan above to resume tracking."}
               </s-banner>
             ) : (
               <s-banner tone="info" heading="Store connection saved — verify incoming events">
@@ -683,6 +690,13 @@ function planPriceLines({ price, founding, handover }) {
   return { amount: `$${price}`, per: "/ month", then: "" };
 }
 
+// "cancelled" | "limit" | "" (older Tagioo servers sent true for a cancellation).
+function pausedReason(offer) {
+  const value = offer?.paused;
+  if (value === "limit" || value === "cancelled") return value;
+  return value ? "cancelled" : "";
+}
+
 function planHeader({ current, billing, founding, handover, paused }) {
   if (current !== "Free") {
     return {
@@ -696,7 +710,9 @@ function planHeader({ current, billing, founding, handover, paused }) {
       pill: "Tracking paused",
       warn: true,
       title: "Choose a plan to resume tracking",
-      sub: "Your paid plan was cancelled, so Tagioo is not sending events to your ad platforms. Pick a plan to turn tracking back on; Shopify bills the regular monthly price.",
+      sub: paused === "limit"
+        ? `You've used the 15,000 free events in this 30-day cycle, so Tagioo is not sending events to your ad platforms. Pick a plan to turn tracking back on${founding ? `; your first month is $${founding.firstMonthUsd}` : ""}.`
+        : "Your paid plan ended, so Tagioo is not sending events to your ad platforms. Pick a plan to turn tracking back on; Shopify bills the regular monthly price.",
     };
   }
   if (handover) {
@@ -725,7 +741,7 @@ function renderPlanSection({ billing, offer, prices, planFetcher }) {
   const busyPlan = planFetcher.state !== "idle" ? planFetcher.formData?.get("plan") : "";
   const handover = current === "Free" ? offer?.handover : null;
   const founding = current === "Free" && !handover ? offer?.founding : null;
-  const paused = current === "Free" && !handover && Boolean(offer?.paused);
+  const paused = current === "Free" && !handover ? pausedReason(offer) : "";
   // A plan carried over from tagioo.com is the natural pick; otherwise Pro.
   const recommended = current !== "Free" ? "" : handover?.plan || RECOMMENDED_PLAN;
   const header = planHeader({ current, billing, founding, handover, paused });
@@ -748,7 +764,7 @@ function renderPlanSection({ billing, offer, prices, planFetcher }) {
               const { amount, per, then } = planPriceLines({ price, founding, handover });
               const label = isCurrent ? "Current plan"
                 : handover ? `Move ${plan} to Shopify`
-                  : founding ? `Start ${plan} for $${founding.firstMonthUsd}`
+                  : founding ? `${paused ? "Resume" : "Start"} ${plan} for $${founding.firstMonthUsd}`
                     : paused ? `Resume with ${plan}`
                       : current === "Free" ? `Choose ${plan}` : `Switch to ${plan}`;
               return (
