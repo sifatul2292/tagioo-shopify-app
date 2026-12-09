@@ -178,3 +178,40 @@ test("logged-in customer is hashed on storefront events; no Web Crypto means no 
   assert.ok(![...noCrypto.requests[0].keys()].some(key => key.startsWith("ep.user_data.")));
   assert.ok(!noCrypto.requests[0].toString().includes("a%40b.co"));
 });
+
+test("Google Ads click id from the landing page is kept and added to the purchase page URL only", async () => {
+  const landing = runPixelWithBrowser({ href: "https://shop.example.com/?gclid=Gc.1-x" });
+  await landing.handlers.get("page_viewed")({ id: "e1", clientId: "v", context: { document: { location: { href: "https://shop.example.com/?gclid=Gc.1-x" } } } });
+  assert.equal(landing.jar.tagioo_gclid, "gclid.Gc.1-x");
+
+  const later = runPixelWithBrowser({ href: "https://shop.example.com/checkouts/c/1/thank-you", cookies: { tagioo_gclid: "gclid.Gc.1-x" } });
+  await later.handlers.get("page_viewed")({ id: "e2", clientId: "v", context: { document: { location: { href: "https://shop.example.com/products/a" } } } });
+  await later.handlers.get("checkout_completed")({
+    id: "e3", clientId: "v",
+    context: { document: { location: { href: "https://shop.example.com/checkouts/c/1/thank-you#x" } } },
+    data: { checkout: { order: { id: "9" }, totalPrice: { amount: "5" }, currencyCode: "USD" } },
+  });
+  assert.equal(later.requests[0].get("dl"), "https://shop.example.com/products/a");
+  assert.equal(later.requests[1].get("dl"), "https://shop.example.com/checkouts/c/1/thank-you?gclid=Gc.1-x#x");
+});
+
+test("iOS gbraid is kept the same way; a URL that already has a click id is left alone", async () => {
+  const { handlers, requests, jar } = runPixelWithBrowser({ href: "https://shop.example.com/?gbraid=0AAB" });
+  await handlers.get("checkout_completed")({
+    id: "e1", clientId: "v",
+    context: { document: { location: { href: "https://shop.example.com/thank-you?gclid=Fresh" } } },
+    data: { checkout: { order: { id: "9" }, totalPrice: { amount: "5" } } },
+  });
+  assert.equal(jar.tagioo_gclid, "gbraid.0AAB");
+  assert.equal(requests[0].get("dl"), "https://shop.example.com/thank-you?gclid=Fresh");
+});
+
+test("TikTok click id is kept from the landing page and sent as ttclid on later events", async () => {
+  const landing = runPixelWithBrowser({ href: "https://shop.example.com/?ttclid=TT123" });
+  await landing.handlers.get("page_viewed")({ id: "e1", clientId: "v" });
+  assert.equal(landing.requests[0].get("ep.ttclid"), "TT123");
+  const later = runPixelWithBrowser({ cookies: { tagioo_ttclid: "TT123", _ttp: "ttp-abc" } });
+  await later.handlers.get("product_added_to_cart")({ id: "e2", clientId: "v", data: { cartLine: { merchandise: { id: "1" }, quantity: 1 } } });
+  assert.equal(later.requests[0].get("ep.ttclid"), "TT123");
+  assert.equal(later.requests[0].get("ep.ttp"), "ttp-abc");
+});

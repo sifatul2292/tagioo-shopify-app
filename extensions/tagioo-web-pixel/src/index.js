@@ -38,6 +38,18 @@ function customerFields(checkout, customer) {
   };
 }
 
+// "gclid.ABC" stored by the pixel -> page URL with gclid=ABC, unless the URL
+// already carries a Google click id.
+function withClickId(location, stored) {
+  const at = stored.indexOf(".");
+  const key = stored.slice(0, at);
+  const value = stored.slice(at + 1);
+  if (!location || !key || !value || /[?&](gclid|gbraid|wbraid)=/.test(location)) return location;
+  const [base, hash = ""] = location.split("#");
+  const joined = `${base}${base.includes("?") ? "&" : "?"}${key}=${encodeURIComponent(value)}`;
+  return hash ? `${joined}#${hash}` : joined;
+}
+
 register(({ analytics, settings, init, browser }) => {
   const domain = String(settings.trackingDomain || "").replace(/\/$/, "");
   const measurementId = String(settings.measurementId || "");
@@ -46,9 +58,9 @@ register(({ analytics, settings, init, browser }) => {
   // Shopify stores run no Meta browser pixel, so nothing creates _fbp/_fbc and
   // server events matched on IP and user agent only. Create them first-party
   // the way fbevents.js does (and keep any it already set) and send them with
-  // every hit. Done once per page.
-  let metaIdsPromise;
-  const metaIds = () => (metaIdsPromise ||= (async () => {
+  // every hit, together with the stored ad click ids. Done once per page.
+  let clickIdsPromise;
+  const clickIds = () => (clickIdsPromise ||= (async () => {
     const cookie = browser?.cookie;
     if (!cookie) return {};
     try {
@@ -60,17 +72,33 @@ register(({ analytics, settings, init, browser }) => {
         await cookie.set(`_fbp=${fbp}${attributes}`);
       }
       let fbc = String((await cookie.get("_fbc")) || "");
-      let fbclid = "";
+      let query;
       try {
-        fbclid = new URL(init?.context?.document?.location?.href || "").searchParams.get("fbclid") || "";
+        query = new URL(init?.context?.document?.location?.href || "").searchParams;
       } catch {
-        fbclid = "";
+        query = new URLSearchParams("");
       }
+      const fbclid = query.get("fbclid") || "";
       if (fbclid && fbc.split(".").slice(3).join(".") !== fbclid) {
         fbc = `fb.1.${now}.${fbclid}`;
         await cookie.set(`_fbc=${fbc}${attributes}`);
       }
-      return { fbp, fbc };
+      // Google Ads click (gclid, or gbraid/wbraid from iOS) and TikTok click
+      // (ttclid): only on the landing page URL, and the server container's
+      // cookies never reach this sandbox, so keep them first-party here.
+      let googleClick = String((await cookie.get("tagioo_gclid")) || "");
+      const googleKey = ["gclid", "gbraid", "wbraid"].find((key) => query.get(key));
+      if (googleKey) {
+        googleClick = `${googleKey}.${query.get(googleKey)}`;
+        await cookie.set(`tagioo_gclid=${googleClick}${attributes}`);
+      }
+      let ttclid = String((await cookie.get("tagioo_ttclid")) || "");
+      if (query.get("ttclid")) {
+        ttclid = query.get("ttclid");
+        await cookie.set(`tagioo_ttclid=${ttclid}${attributes}`);
+      }
+      const ttp = String((await cookie.get("_ttp")) || "");
+      return { fbp, fbc, googleClick, ttclid, ttp };
     } catch {
       return {};
     }
@@ -96,9 +124,16 @@ register(({ analytics, settings, init, browser }) => {
     if (details.currency) params.set("cu", clean(details.currency));
     if (details.value !== undefined) params.set("epn.value", String(details.value));
     if (details.transactionId) params.set("ep.transaction_id", clean(details.transactionId));
-    const { fbp, fbc } = await metaIds();
+    const { fbp, fbc, googleClick, ttclid, ttp } = await clickIds();
     if (fbp) params.set("ep.fbp", clean(fbp));
     if (fbc) params.set("ep.fbc", clean(fbc));
+    if (ttclid) params.set("ep.ttclid", clean(ttclid));
+    if (ttp) params.set("ep.ttp", clean(ttp));
+    // The server Google Ads conversion tag takes the click id from the page URL
+    // (it cannot read the browser's cookies), so the purchase page URL carries
+    // the stored gclid/gbraid/wbraid. Only on the conversion, so GA4 page
+    // reports keep clean URLs.
+    if (eventName === "purchase" && googleClick) params.set("dl", withClickId(params.get("dl"), googleClick));
     for (const [key, value] of await hashedCustomer(details.checkout)) params.set(`ep.user_data.${key}`, value);
     (details.items || []).slice(0, 20).forEach((item, index) => {
       const fields = [];
