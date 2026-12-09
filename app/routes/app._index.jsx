@@ -257,23 +257,24 @@ function hostOf(url) {
 // have never seen server-side GTM, so this explains the two things they must
 // bring (a subdomain and the server container config) before the form.
 function containerGuide(dnsTarget) {
+  const b = (text) => <s-text type="strong" fontWeight="bold">{text}</s-text>;
   return (
     <s-stack direction="block" gap="base">
       <s-paragraph>
-        A tracking container is your own Google Tag Manager <s-text type="strong">server</s-text> container, hosted by Tagioo on a subdomain of your store. Your store sends its events there first, so they are first-party and survive ad blockers, then the container forwards them to GA4 and Meta.
+        A tracking container is your own Google Tag Manager {b("server")} container, hosted by Tagioo on a subdomain of your store. Your store sends its events there first, so they are first-party and survive ad blockers, then the container forwards them to GA4 and Meta.
       </s-paragraph>
       <s-box padding="base" background="subdued" borderRadius="base">
         <s-stack direction="block" gap="small-200">
-          <s-text type="strong">Before you start (about 5 minutes)</s-text>
+          {b("Before you start (about 5 minutes)")}
           <s-ordered-list>
             <s-list-item>
-              Pick a tracking subdomain on your store&apos;s domain, for example <s-text type="strong">track.yourstore.com</s-text>. At your domain provider (where you bought the domain, or Cloudflare) it will need a <s-text type="strong">CNAME</s-text> record pointing to <s-text type="strong">{dnsTarget}</s-text>. You can add it now or after this step. If you use Cloudflare, set the record to <s-text type="strong">DNS only</s-text> (grey cloud).
+              Pick a tracking subdomain on your store&apos;s domain, for example {b("track.yourstore.com")}. At your domain provider (where you bought the domain, or Cloudflare) add a {b("CNAME")} record pointing to {b(dnsTarget)}. You can add it now or after this step. Using Cloudflare? Set the record to {b("DNS only (grey cloud)")}.
             </s-list-item>
             <s-list-item>
-              In <s-link href="https://tagmanager.google.com" target="_blank">Google Tag Manager</s-link>, create a container and choose <s-text type="strong">Server</s-text> as the target platform. When asked how to set up the tagging server, choose <s-text type="strong">Manually provision tagging server</s-text> and copy the <s-text type="strong">Container Config</s-text>. Already have a server container? Open it, then Admin → Container settings.
+              In <s-link href="https://tagmanager.google.com" target="_blank">Google Tag Manager</s-link>, create a container and choose {b("Server")} as the target platform. When asked how to set up the tagging server, choose {b("Manually provision tagging server")} and copy the {b("Container Config")}. Already have a server container? Open it, then Admin → Container settings.
             </s-list-item>
             <s-list-item>
-              Have your GA4 Measurement ID ready. Meta Pixel ID and access token are optional; you can add them later in the Tagioo dashboard.
+              Have your {b("GA4 Measurement ID")} ready (starts with G-). Meta Pixel ID and access token are optional; you can add them later in the Tagioo dashboard.
             </s-list-item>
           </s-ordered-list>
           <s-paragraph>
@@ -548,11 +549,11 @@ export default function Index() {
                       />
                       <s-box padding="base" background="subdued" borderRadius="base">
                         <s-stack direction="block" gap="small-200">
-                          <s-text type="strong">What happens next</s-text>
+                          <s-text type="strong" fontWeight="bold">What happens next</s-text>
                           <s-ordered-list>
                             <s-list-item>Tagioo creates your container and connects this store. The app pixel and the paid-order webhook are installed for you.</s-list-item>
-                            <s-list-item>At your domain provider, add a CNAME record: name = your tracking subdomain (for example <s-text type="strong">track</s-text>), target = <s-text type="strong">{dnsTarget || "bd.tagioo.com"}</s-text>. Then click Check DNS under Finish setup. DNS can take a few minutes to an hour.</s-list-item>
-                            <s-list-item>Download the server container template, import it into your GTM Server container (Admin → Import container → Merge), and click Publish.</s-list-item>
+                            <s-list-item>At your domain provider, add a <s-text type="strong" fontWeight="bold">CNAME</s-text> record: name = your tracking subdomain (for example <s-text type="strong" fontWeight="bold">track</s-text>), target = <s-text type="strong" fontWeight="bold">{dnsTarget || "bd.tagioo.com"}</s-text>. Then click <s-text type="strong" fontWeight="bold">Check DNS</s-text> under Finish setup. DNS can take a few minutes to an hour.</s-list-item>
+                            <s-list-item>Download the server container template, import it into your GTM Server container (Admin → Import container → <s-text type="strong" fontWeight="bold">Merge</s-text>), and click <s-text type="strong" fontWeight="bold">Publish</s-text>.</s-list-item>
                             <s-list-item>Place a test order and check Meta Test Events and GA4 Realtime.</s-list-item>
                           </s-ordered-list>
                         </s-stack>
