@@ -253,6 +253,40 @@ function hostOf(url) {
   return String(url || "").replace(/^https?:\/\//i, "").replace(/\/.*$/, "");
 }
 
+// Inline help for creating a container from Shopify admin. Most merchants
+// have never seen server-side GTM, so this explains the two things they must
+// bring (a subdomain and the server container config) before the form.
+function ContainerGuide() {
+  return (
+    <s-stack direction="block" gap="base">
+      <s-paragraph>
+        A tracking container is your own Google Tag Manager <s-text type="strong">server</s-text> container, hosted by Tagioo on a subdomain of your store. Your store sends its events there first, so they are first-party and survive ad blockers, then the container forwards them to GA4 and Meta.
+      </s-paragraph>
+      <s-box padding="base" background="subdued" borderRadius="base">
+        <s-stack direction="block" gap="small-200">
+          <s-text type="strong">Before you start (about 5 minutes)</s-text>
+          <s-ordered-list>
+            <s-list-item>
+              Pick a tracking subdomain on your store&apos;s domain, for example <s-text type="strong">track.yourstore.com</s-text>. You must be able to add DNS records for that domain.
+            </s-list-item>
+            <s-list-item>
+              In <s-link href="https://tagmanager.google.com" target="_blank">Google Tag Manager</s-link>, create a container and choose <s-text type="strong">Server</s-text> as the target platform. When asked how to set up the tagging server, choose <s-text type="strong">Manually provision tagging server</s-text> and copy the <s-text type="strong">Container Config</s-text>. Already have a server container? Open it, then Admin → Container settings.
+            </s-list-item>
+            <s-list-item>
+              Have your GA4 Measurement ID ready. Meta Pixel ID and access token are optional; you can add them later in the Tagioo dashboard.
+            </s-list-item>
+          </s-ordered-list>
+          <s-paragraph>
+            <s-link href="https://developers.google.com/tag-platform/tag-manager/server-side/manual-setup-guide" target="_blank">How to create a GTM server container</s-link>
+            {" · "}
+            <s-link href="https://tagioo.com/docs#shopify" target="_blank">Tagioo Shopify setup guide</s-link>
+          </s-paragraph>
+        </s-stack>
+      </s-box>
+    </s-stack>
+  );
+}
+
 export default function Index() {
   const initial = useLoaderData();
   const fetcher = useFetcher();
@@ -476,12 +510,12 @@ export default function Index() {
                     <input type="hidden" name="tenantId" value={workspace.tenantId} />
                     <s-stack direction="block" gap="base">
                       <s-heading>Add a tracking container for this store</s-heading>
-                      <s-paragraph>Tagioo hosts a Google Tag Manager server container for your store on your own subdomain, so tracking stays first-party.</s-paragraph>
+                      <ContainerGuide />
                       <s-text-field
                         label="Tracking subdomain"
                         name="trackingDomain"
                         placeholder="track.yourstore.com"
-                        details="A subdomain of your store's domain. After this step you add one DNS record that points it to Tagioo."
+                        details="A new subdomain of your store's own domain, such as track.yourstore.com. Don't use your myshopify.com address or a subdomain that's already in use. You add one DNS record for it after this step."
                         autocomplete="off"
                         required
                       />
@@ -489,12 +523,40 @@ export default function Index() {
                         label="Server container config"
                         name="containerConfig"
                         rows={3}
-                        details="In Google Tag Manager, open your server container, then Admin → Container settings → Manually provision tagging server, and copy the Container Config."
+                        details="A long code from Google Tag Manager. Open your Server container, go to Admin → Container settings, and copy the Container Config under “Manually provision tagging server”. Paste the whole code."
                         required
                       />
-                      <s-text-field label="GA4 Measurement ID" name="ga4MeasurementId" placeholder="G-XXXXXXXXXX" autocomplete="off" required />
-                      <s-text-field label="Meta Pixel ID (optional)" name="metaPixelId" autocomplete="off" />
-                      <s-password-field label="Meta Conversions API access token (optional)" name="metaAccessToken" autocomplete="off" details="Needed with the Pixel ID to send events to Meta from the server." />
+                      <s-text-field
+                        label="GA4 Measurement ID"
+                        name="ga4MeasurementId"
+                        placeholder="G-XXXXXXXXXX"
+                        details="In Google Analytics: Admin → Data streams → your web stream. The ID starts with G-."
+                        autocomplete="off"
+                        required
+                      />
+                      <s-text-field
+                        label="Meta Pixel ID (optional)"
+                        name="metaPixelId"
+                        details="In Meta Events Manager, the number under your dataset (pixel) name. Leave empty if you don't advertise on Meta."
+                        autocomplete="off"
+                      />
+                      <s-password-field
+                        label="Meta Conversions API access token (optional)"
+                        name="metaAccessToken"
+                        autocomplete="off"
+                        details="Events Manager → your dataset → Settings → Conversions API → Generate access token. Needed together with the Pixel ID."
+                      />
+                      <s-box padding="base" background="subdued" borderRadius="base">
+                        <s-stack direction="block" gap="small-200">
+                          <s-text type="strong">What happens next</s-text>
+                          <s-ordered-list>
+                            <s-list-item>Tagioo creates your container and connects this store. The app pixel and the paid-order webhook are installed for you.</s-list-item>
+                            <s-list-item>Under Finish setup, add the CNAME record shown for your tracking subdomain at your domain provider, then click Check DNS. DNS can take a few minutes to an hour.</s-list-item>
+                            <s-list-item>Download the server container template, import it into your GTM Server container (Admin → Import container → Merge), and click Publish.</s-list-item>
+                            <s-list-item>Place a test order and check Meta Test Events and GA4 Realtime.</s-list-item>
+                          </s-ordered-list>
+                        </s-stack>
+                      </s-box>
                       {createError ? <s-banner tone="critical" heading="Could not add the container">{createError}</s-banner> : null}
                       <s-stack direction="inline" gap="base">
                         <s-button type="submit" variant="primary" {...(busyIntent === "create-container" ? { loading: true } : {})}>Add container and connect</s-button>

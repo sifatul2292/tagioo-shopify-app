@@ -122,6 +122,7 @@ async function loadShopDetails(admin, retryDelayMs = 1_000) {
             email
             contactEmail
             shopOwnerName
+            currencyCode
             billingAddress { countryCodeV2 }
             primaryDomain { url }
           }
@@ -181,6 +182,8 @@ export async function createTagiooContainer(admin, { shop, tenantId, fields }) {
     intent: "create-container",
     shopName: info.name || "",
     websiteUrl: info.primaryDomain?.url || `https://${shop}`,
+    // Store currency, so the tagioo.com Setup guide opens with it filled in.
+    currency: info.currencyCode || "",
     trackingDomain: String(fields.trackingDomain || "").trim().replace(/^https?:\/\//i, "").replace(/\/.*$/, "").toLowerCase(),
     containerConfig: String(fields.containerConfig || "").trim(),
     ga4MeasurementId: String(fields.ga4MeasurementId || "").trim(),

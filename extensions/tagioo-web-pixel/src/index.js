@@ -30,7 +30,11 @@ register(({ analytics, settings, init }) => {
       if (item.quantity) fields.push(`qt${Number(item.quantity)}`);
       if (fields.length) params.set(`pr${index + 1}`, fields.join("~"));
     });
-    await fetch(`${domain}/g/collect?${params.toString()}`, {
+    // URLSearchParams writes spaces as "+", which sGTM's GA4 client keeps
+    // literally ("Thank+you+for+your+order" in GA4). gtag itself sends %20, and a
+    // real "+" is already escaped as %2B, so every "+" left here is a space.
+    const query = params.toString().replace(/\+/g, "%20");
+    await fetch(`${domain}/g/collect?${query}`, {
       method: "POST",
       mode: "no-cors",
       headers: { "content-type": "text/plain;charset=UTF-8" },
@@ -39,12 +43,22 @@ register(({ analytics, settings, init }) => {
     });
   };
 
-  const lineItem = (line) => ({
-    id: line?.merchandise?.product?.id || line?.merchandise?.id,
-    name: line?.merchandise?.product?.title || line?.merchandise?.title,
-    price: line?.cost?.totalAmount || line?.cost?.amountPerQuantity,
-    quantity: line?.quantity || 1,
-  });
+  // Cart lines (product_added_to_cart) carry the product under `merchandise`;
+  // checkout line items (checkout_started ... checkout_completed) carry it under
+  // `variant`. Reading only `merchandise` left every checkout event, including
+  // the purchase, without items, so Meta got no content_ids for them. The id is
+  // the product id, the same one the orders/paid webhook sends as content_ids.
+  const lineItem = (line) => {
+    const variant = line?.merchandise || line?.variant;
+    const quantity = Number(line?.quantity || 1);
+    const lineTotal = money(line?.finalLinePrice || line?.cost?.totalAmount);
+    return {
+      id: variant?.product?.id || variant?.id,
+      name: variant?.product?.title || line?.title || variant?.title,
+      price: money(variant?.price || line?.cost?.amountPerQuantity) || (lineTotal && quantity ? lineTotal / quantity : 0),
+      quantity,
+    };
+  };
   const checkoutDetails = (event) => {
     const checkout = event.data?.checkout || {};
     return {
