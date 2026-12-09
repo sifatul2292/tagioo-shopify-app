@@ -256,7 +256,7 @@ function hostOf(url) {
 // Inline help for creating a container from Shopify admin. Most merchants
 // have never seen server-side GTM, so this explains the two things they must
 // bring (a subdomain and the server container config) before the form.
-function ContainerGuide() {
+function containerGuide(dnsTarget) {
   return (
     <s-stack direction="block" gap="base">
       <s-paragraph>
@@ -267,7 +267,7 @@ function ContainerGuide() {
           <s-text type="strong">Before you start (about 5 minutes)</s-text>
           <s-ordered-list>
             <s-list-item>
-              Pick a tracking subdomain on your store&apos;s domain, for example <s-text type="strong">track.yourstore.com</s-text>. You must be able to add DNS records for that domain.
+              Pick a tracking subdomain on your store&apos;s domain, for example <s-text type="strong">track.yourstore.com</s-text>. At your domain provider (where you bought the domain, or Cloudflare) it will need a <s-text type="strong">CNAME</s-text> record pointing to <s-text type="strong">{dnsTarget}</s-text>. You can add it now or after this step. If you use Cloudflare, set the record to <s-text type="strong">DNS only</s-text> (grey cloud).
             </s-list-item>
             <s-list-item>
               In <s-link href="https://tagmanager.google.com" target="_blank">Google Tag Manager</s-link>, create a container and choose <s-text type="strong">Server</s-text> as the target platform. When asked how to set up the tagging server, choose <s-text type="strong">Manually provision tagging server</s-text> and copy the <s-text type="strong">Container Config</s-text>. Already have a server container? Open it, then Admin → Container settings.
@@ -510,12 +510,12 @@ export default function Index() {
                     <input type="hidden" name="tenantId" value={workspace.tenantId} />
                     <s-stack direction="block" gap="base">
                       <s-heading>Add a tracking container for this store</s-heading>
-                      <ContainerGuide />
+                      {containerGuide(dnsTarget || "bd.tagioo.com")}
                       <s-text-field
                         label="Tracking subdomain"
                         name="trackingDomain"
                         placeholder="track.yourstore.com"
-                        details="A new subdomain of your store's own domain, such as track.yourstore.com. Don't use your myshopify.com address or a subdomain that's already in use. You add one DNS record for it after this step."
+                        details={`A new subdomain of your store's own domain, such as track.yourstore.com. Don't use your myshopify.com address or a subdomain that's already in use. It must have a CNAME record pointing to ${dnsTarget || "bd.tagioo.com"}.`}
                         autocomplete="off"
                         required
                       />
@@ -551,7 +551,7 @@ export default function Index() {
                           <s-text type="strong">What happens next</s-text>
                           <s-ordered-list>
                             <s-list-item>Tagioo creates your container and connects this store. The app pixel and the paid-order webhook are installed for you.</s-list-item>
-                            <s-list-item>Under Finish setup, add the CNAME record shown for your tracking subdomain at your domain provider, then click Check DNS. DNS can take a few minutes to an hour.</s-list-item>
+                            <s-list-item>At your domain provider, add a CNAME record: name = your tracking subdomain (for example <s-text type="strong">track</s-text>), target = <s-text type="strong">{dnsTarget || "bd.tagioo.com"}</s-text>. Then click Check DNS under Finish setup. DNS can take a few minutes to an hour.</s-list-item>
                             <s-list-item>Download the server container template, import it into your GTM Server container (Admin → Import container → Merge), and click Publish.</s-list-item>
                             <s-list-item>Place a test order and check Meta Test Events and GA4 Realtime.</s-list-item>
                           </s-ordered-list>
@@ -627,7 +627,7 @@ export default function Index() {
               {connectedContainer.status === "dns_pending" ? (
                 <>
                   <s-paragraph>
-                    At your domain provider, add a CNAME record for <s-text type="strong">{hostOf(connection.trackingDomain)}</s-text> that points to <s-text type="strong">{dnsTarget || "the target shown in your Tagioo dashboard"}</s-text>. Then check it here.
+                    At your domain provider, add a CNAME record for <s-text type="strong">{hostOf(connection.trackingDomain)}</s-text> that points to <s-text type="strong">{dnsTarget || "bd.tagioo.com"}</s-text>. Then check it here.
                   </s-paragraph>
                   <dnsFetcher.Form method="post">
                     <input type="hidden" name="intent" value="check-dns" />
