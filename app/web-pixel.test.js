@@ -1,10 +1,12 @@
+/* global globalThis */
 import assert from "node:assert/strict";
 import test from "node:test";
 import vm from "node:vm";
 import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { shopifyOrderId } from "./shopify-order-id.js";
 
-const source = readFileSync(new URL("../extensions/tagioo-web-pixel/src/index.js", import.meta.url), "utf8").replace(/^import .*;\n/, "");
+const source = readFileSync(new URL("../extensions/tagioo-web-pixel/src/index.js", import.meta.url), "utf8").replace(/^import .*;\n/m, "");
 
 test("pixel purchase and backend use the same transaction and event ID for numeric and GID orders", async () => {
   for (const id of [19038344806704, "19038344806704", "gid://shopify/Order/19038344806704"]) {
@@ -93,4 +95,86 @@ test("cart lines still read merchandise and send the unit price", async () => {
   const params = new URL(requests[0]).searchParams;
   assert.equal(params.get("pr1"), "id10823748387105~nmSnowboard~pr699.95~qt2");
   assert.equal(params.get("epn.value"), "1399.9");
+});
+
+function runPixelWithBrowser({ href = "https://shop.example.com/", cookies = {}, customer, crypto = globalThis.crypto } = {}) {
+  const handlers = new Map();
+  const requests = [];
+  const jar = { ...cookies };
+  const writes = [];
+  vm.runInNewContext(source, {
+    URLSearchParams, URL, TextEncoder, crypto,
+    fetch: async url => { requests.push(new URL(url).searchParams); },
+    register: callback => callback({
+      analytics: { subscribe: (name, handler) => handlers.set(name, handler) },
+      settings: { trackingDomain: "https://track.example.com", measurementId: "G-TEST" },
+      init: { context: { document: { location: { href } } }, data: { customer } },
+      browser: {
+        cookie: {
+          get: async name => jar[name] || "",
+          set: async text => { writes.push(text); const [pair] = text.split(";"); const at = pair.indexOf("="); jar[pair.slice(0, at)] = pair.slice(at + 1); return text; },
+        },
+      },
+    }),
+  });
+  return { handlers, requests, jar, writes };
+}
+
+const sha = value => createHash("sha256").update(value).digest("hex");
+
+test("creates a first-party _fbp once and sends it as fbp on every hit", async () => {
+  const { handlers, requests, jar, writes } = runPixelWithBrowser();
+  await handlers.get("page_viewed")({ id: "e1", clientId: "v" });
+  await handlers.get("product_viewed")({ id: "e2", clientId: "v", data: { productVariant: { id: "1", price: { amount: 5 } } } });
+  assert.match(jar._fbp, /^fb\.1\.\d+\.\d{10}$/);
+  assert.equal(writes.length, 1);
+  assert.match(writes[0], /max-age=7776000; path=\/; SameSite=Lax; Secure$/);
+  assert.equal(requests[0].get("ep.fbp"), jar._fbp);
+  assert.equal(requests[1].get("ep.fbp"), jar._fbp);
+  assert.equal(requests[0].get("ep.fbc"), null);
+});
+
+test("keeps an existing _fbp and builds _fbc from fbclid", async () => {
+  const { handlers, requests, jar } = runPixelWithBrowser({
+    href: "https://shop.example.com/products/x?fbclid=AbC123",
+    cookies: { _fbp: "fb.1.1700000000000.1234567890" },
+  });
+  await handlers.get("page_viewed")({ id: "e1", clientId: "v" });
+  assert.equal(requests[0].get("ep.fbp"), "fb.1.1700000000000.1234567890");
+  assert.match(requests[0].get("ep.fbc"), /^fb\.1\.\d+\.AbC123$/);
+  assert.equal(jar._fbc, requests[0].get("ep.fbc"));
+});
+
+test("purchase carries checkout customer fields hashed in Meta's normal form, never plain", async () => {
+  const { handlers, requests } = runPixelWithBrowser();
+  await handlers.get("checkout_completed")({
+    id: "e1", clientId: "v",
+    data: { checkout: {
+      order: { id: "55" }, totalPrice: { amount: "10" }, currencyCode: "USD",
+      email: " Buyer@Example.com ", phone: "+1 (555) 010-0200",
+      billingAddress: { firstName: "Ana", lastName: "Lee", city: "New York", provinceCode: "NY", zip: "10001-1234", countryCode: "US" },
+    } },
+  });
+  const params = requests[0];
+  assert.equal(params.get("ep.user_data.email_address"), sha("buyer@example.com"));
+  assert.equal(params.get("ep.user_data.phone_number"), sha("15550100200"));
+  assert.equal(params.get("ep.user_data.first_name"), sha("ana"));
+  assert.equal(params.get("ep.user_data.last_name"), sha("lee"));
+  assert.equal(params.get("ep.user_data.city"), sha("newyork"));
+  assert.equal(params.get("ep.user_data.region"), sha("ny"));
+  assert.equal(params.get("ep.user_data.postal_code"), sha("10001"));
+  assert.equal(params.get("ep.user_data.country"), sha("us"));
+  assert.ok(!params.toString().toLowerCase().includes("buyer"));
+});
+
+test("logged-in customer is hashed on storefront events; no Web Crypto means no customer fields", async () => {
+  const withCrypto = runPixelWithBrowser({ customer: { email: "a@b.co", firstName: "Zed" } });
+  await withCrypto.handlers.get("page_viewed")({ id: "e1", clientId: "v" });
+  assert.equal(withCrypto.requests[0].get("ep.user_data.email_address"), sha("a@b.co"));
+  assert.equal(withCrypto.requests[0].get("ep.user_data.first_name"), sha("zed"));
+
+  const noCrypto = runPixelWithBrowser({ customer: { email: "a@b.co" }, crypto: null });
+  await noCrypto.handlers.get("page_viewed")({ id: "e1", clientId: "v" });
+  assert.ok(![...noCrypto.requests[0].keys()].some(key => key.startsWith("ep.user_data.")));
+  assert.ok(!noCrypto.requests[0].toString().includes("a%40b.co"));
 });

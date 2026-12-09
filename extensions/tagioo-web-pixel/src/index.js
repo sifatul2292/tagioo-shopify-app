@@ -1,12 +1,86 @@
+/* global globalThis */
 import { register } from "@shopify/web-pixels-extension";
 
 const clean = (value) => String(value ?? "").replace(/~/g, "").slice(0, 500);
 const money = (price) => Number(price?.amount || price || 0);
 
-register(({ analytics, settings, init }) => {
+const lower = (value) => String(value ?? "").trim().toLowerCase();
+const META_COOKIE_MAX_AGE = 7776000; // 90 days, same as Meta's own pixel
+
+// SHA-256 hex in the sandbox. Customer fields leave the browser only hashed:
+// the hit is a query string, which lands in the tracking domain's access log.
+// No Web Crypto means no customer fields, never plain text.
+async function sha256(value) {
+  const text = String(value ?? "");
+  const subtle = globalThis.crypto?.subtle;
+  if (!text || !subtle || typeof TextEncoder === "undefined") return "";
+  const digest = await subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+// Fields normalized the way Meta matches them (lowercase; phone digits with
+// country code; city without spaces or punctuation; US zip 5 digits). Names
+// follow the GA4 user_data keys the Tagioo Meta CAPI tag reads.
+function customerFields(checkout, customer) {
+  const address = checkout?.billingAddress || checkout?.shippingAddress || {};
+  const country = lower(address.countryCode);
+  let zip = lower(address.zip).replace(/[\s-]/g, "");
+  if (country === "us") zip = zip.slice(0, 5);
+  return {
+    email_address: lower(checkout?.email || customer?.email),
+    phone_number: String(checkout?.phone || address.phone || customer?.phone || "").replace(/\D/g, ""),
+    first_name: lower(address.firstName || customer?.firstName),
+    last_name: lower(address.lastName || customer?.lastName),
+    city: lower(address.city).replace(/[^\p{L}\p{N}]/gu, ""),
+    region: lower(address.provinceCode),
+    postal_code: zip,
+    country,
+  };
+}
+
+register(({ analytics, settings, init, browser }) => {
   const domain = String(settings.trackingDomain || "").replace(/\/$/, "");
   const measurementId = String(settings.measurementId || "");
   if (!domain || !measurementId) return;
+
+  // Shopify stores run no Meta browser pixel, so nothing creates _fbp/_fbc and
+  // server events matched on IP and user agent only. Create them first-party
+  // the way fbevents.js does (and keep any it already set) and send them with
+  // every hit. Done once per page.
+  let metaIdsPromise;
+  const metaIds = () => (metaIdsPromise ||= (async () => {
+    const cookie = browser?.cookie;
+    if (!cookie) return {};
+    try {
+      const now = Date.now();
+      const attributes = `; max-age=${META_COOKIE_MAX_AGE}; path=/; SameSite=Lax; Secure`;
+      let fbp = String((await cookie.get("_fbp")) || "");
+      if (!/^fb\.\d\.\d+\.\d+$/.test(fbp)) {
+        fbp = `fb.1.${now}.${Math.floor(1e9 + Math.random() * 9e9)}`;
+        await cookie.set(`_fbp=${fbp}${attributes}`);
+      }
+      let fbc = String((await cookie.get("_fbc")) || "");
+      let fbclid = "";
+      try {
+        fbclid = new URL(init?.context?.document?.location?.href || "").searchParams.get("fbclid") || "";
+      } catch {
+        fbclid = "";
+      }
+      if (fbclid && fbc.split(".").slice(3).join(".") !== fbclid) {
+        fbc = `fb.1.${now}.${fbclid}`;
+        await cookie.set(`_fbc=${fbc}${attributes}`);
+      }
+      return { fbp, fbc };
+    } catch {
+      return {};
+    }
+  })());
+
+  const hashedCustomer = async (checkout) => {
+    const fields = customerFields(checkout, init?.data?.customer);
+    const hashed = await Promise.all(Object.entries(fields).map(async ([key, value]) => [key, await sha256(value)]));
+    return hashed.filter(([, value]) => value);
+  };
 
   const send = async (eventName, event, details = {}) => {
     const params = new URLSearchParams({
@@ -22,6 +96,10 @@ register(({ analytics, settings, init }) => {
     if (details.currency) params.set("cu", clean(details.currency));
     if (details.value !== undefined) params.set("epn.value", String(details.value));
     if (details.transactionId) params.set("ep.transaction_id", clean(details.transactionId));
+    const { fbp, fbc } = await metaIds();
+    if (fbp) params.set("ep.fbp", clean(fbp));
+    if (fbc) params.set("ep.fbc", clean(fbc));
+    for (const [key, value] of await hashedCustomer(details.checkout)) params.set(`ep.user_data.${key}`, value);
     (details.items || []).slice(0, 20).forEach((item, index) => {
       const fields = [];
       if (item.id) fields.push(`id${clean(item.id)}`);
@@ -65,6 +143,7 @@ register(({ analytics, settings, init }) => {
       value: money(checkout.totalPrice || checkout.subtotalPrice),
       currency: checkout.currencyCode || checkout.totalPrice?.currencyCode,
       items: (checkout.lineItems || []).map(lineItem),
+      checkout,
     };
   };
 
