@@ -34,16 +34,28 @@
       return "";
     }
   }
+  // One visitor id shared with the Tagioo app pixel (it reads and writes the
+  // same first-party cookie on checkout), so storefront and checkout events
+  // carry the same external_id. Shopify's own _shopify_y is no longer readable
+  // by scripts on most stores, so it is only a starting value.
+  var VISITOR_COOKIE = "tagioo_vid";
+  var visitorId = "";
+  function visitor() {
+    if (visitorId) return visitorId;
+    visitorId = readCookie(VISITOR_COOKIE) || readCookie("_shopify_y") || eventId();
+    try {
+      document.cookie = VISITOR_COOKIE + "=" + encodeURIComponent(visitorId) + "; max-age=34560000; path=/; SameSite=Lax" + (window.location.protocol === "https:" ? "; Secure" : "");
+    } catch (error) { /* cookies blocked */ }
+    return visitorId;
+  }
   // Who the shopper is, for Meta/TikTok matching (the server container hashes
-  // every field before it leaves). external_id is Shopify's visitor id, the same
-  // one the Tagioo app pixel sends on checkout, so storefront and checkout
-  // events share one id. A logged-in customer adds their own details, like
+  // every field before it leaves). A logged-in customer adds their own details, like
   // Stape's dataLayer does. Personal details only with marketing consent (or
   // when the store collects no consent).
   function userData() {
     var data = {};
-    var visitor = readCookie("_shopify_y");
-    if (visitor) data.external_id = visitor;
+    var id = visitor();
+    if (id) data.external_id = id;
     var consent = consentState();
     var customer = cfg.customer;
     if (customer && (!consent || consent.ad_user_data === "granted")) {

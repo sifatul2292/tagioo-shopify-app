@@ -98,8 +98,13 @@ register(({ analytics, settings, init, browser }) => {
         await cookie.set(`tagioo_ttclid=${ttclid}${attributes}`);
       }
       const ttp = String((await cookie.get("_ttp")) || "");
-      const visitor = String((await cookie.get("_shopify_y")) || "");
-      return { fbp, fbc, googleClick, ttclid, ttp, visitor };
+      // One visitor id shared with the Tagioo web GTM embed (same cookie), so
+      // storefront and checkout events carry the same external_id.
+      let visitor = String((await cookie.get("tagioo_vid")) || "");
+      const storedVisitor = Boolean(visitor);
+      try { visitor = decodeURIComponent(visitor); } catch { /* keep as is */ }
+      if (!visitor) visitor = String((await cookie.get("_shopify_y")) || "");
+      return { fbp, fbc, googleClick, ttclid, ttp, visitor, storedVisitor };
     } catch {
       return {};
     }
@@ -125,13 +130,20 @@ register(({ analytics, settings, init, browser }) => {
     if (details.currency) params.set("cu", clean(details.currency));
     if (details.value !== undefined) params.set("epn.value", String(details.value));
     if (details.transactionId) params.set("ep.transaction_id", clean(details.transactionId));
-    const { fbp, fbc, googleClick, ttclid, ttp, visitor } = await clickIds();
-    // external_id for Meta/TikTok matching: Shopify's visitor id, the same one
-    // the Tagioo web GTM embed sends on storefront pages, so every event of a
-    // shopper carries one id. The server container hashes it. Checkout hits
+    const ids = await clickIds();
+    const { fbp, fbc, googleClick, ttclid, ttp, visitor } = ids;
+    // external_id for Meta/TikTok matching: the visitor id shared with the
+    // Tagioo web GTM embed (tagioo_vid), so every event of a shopper carries one id. The server container hashes it. Checkout hits
     // carry no cookies from the tracking domain, so without this they had none.
     const externalId = clean(visitor || event.clientId || "");
     if (externalId) params.set("ep.user_data.external_id", externalId);
+    if (externalId && !ids.storedVisitor && browser?.cookie) {
+      ids.storedVisitor = true;
+      ids.visitor = externalId;
+      try {
+        await browser.cookie.set(`tagioo_vid=${encodeURIComponent(externalId)}; max-age=34560000; path=/; SameSite=Lax; Secure`);
+      } catch { /* cookies unavailable */ }
+    }
     if (fbp) params.set("ep.fbp", clean(fbp));
     if (fbc) params.set("ep.fbc", clean(fbc));
     if (ttclid) params.set("ep.ttclid", clean(ttclid));

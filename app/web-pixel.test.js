@@ -127,8 +127,9 @@ test("creates a first-party _fbp once and sends it as fbp on every hit", async (
   await handlers.get("page_viewed")({ id: "e1", clientId: "v" });
   await handlers.get("product_viewed")({ id: "e2", clientId: "v", data: { productVariant: { id: "1", price: { amount: 5 } } } });
   assert.match(jar._fbp, /^fb\.1\.\d+\.\d{10}$/);
-  assert.equal(writes.length, 1);
-  assert.match(writes[0], /max-age=7776000; path=\/; SameSite=Lax; Secure$/);
+  const fbpWrites = writes.filter(text => text.startsWith("_fbp="));
+  assert.equal(fbpWrites.length, 1);
+  assert.match(fbpWrites[0], /max-age=7776000; path=\/; SameSite=Lax; Secure$/);
   assert.equal(requests[0].get("ep.fbp"), jar._fbp);
   assert.equal(requests[1].get("ep.fbp"), jar._fbp);
   assert.equal(requests[0].get("ep.fbc"), null);
@@ -235,11 +236,12 @@ test("without the embed cookie the pixel sends storefront events as before", asy
   assert.deepEqual(requests.map(params => params.get("en")), ["page_view", "view_item"]);
 });
 
-test("every hit carries Shopify's visitor id as external_id (cookie first, then clientId)", async () => {
-  const withCookie = runPixelWithBrowser({ href: "https://shop.example.com/checkouts/cn/1", cookies: { _shopify_y: "abc-123" } });
-  await withCookie.handlers.get("checkout_started")({ id: "e1", clientId: "other", data: { checkout: { totalPrice: { amount: 5 } } } });
-  assert.equal(withCookie.requests[0].get("ep.user_data.external_id"), "abc-123");
-  const noCookie = runPixelWithBrowser();
-  await noCookie.handlers.get("page_viewed")({ id: "e2", clientId: "client-9" });
-  assert.equal(noCookie.requests[0].get("ep.user_data.external_id"), "client-9");
+test("every hit carries the visitor id shared with the embed (tagioo_vid) as external_id", async () => {
+  const shared = runPixelWithBrowser({ href: "https://shop.example.com/checkouts/cn/1", cookies: { tagioo_vid: "vid-1", _shopify_y: "abc-123" } });
+  await shared.handlers.get("checkout_started")({ id: "e1", clientId: "other", data: { checkout: { totalPrice: { amount: 5 } } } });
+  assert.equal(shared.requests[0].get("ep.user_data.external_id"), "vid-1");
+  const fresh = runPixelWithBrowser();
+  await fresh.handlers.get("page_viewed")({ id: "e2", clientId: "client-9" });
+  assert.equal(fresh.requests[0].get("ep.user_data.external_id"), "client-9");
+  assert.equal(fresh.jar.tagioo_vid, "client-9");
 });
