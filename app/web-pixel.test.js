@@ -215,3 +215,22 @@ test("TikTok click id is kept from the landing page and sent as ttclid on later 
   assert.equal(later.requests[0].get("ep.ttclid"), "TT123");
   assert.equal(later.requests[0].get("ep.ttp"), "ttp-abc");
 });
+
+test("with the web GTM embed active, storefront events go through web GTM and checkout stays with the pixel", async () => {
+  const { handlers, requests } = runPixelWithBrowser({ cookies: { tagioo_wgtm: "1" } });
+  await handlers.get("page_viewed")({ id: "e1", clientId: "v", context: { document: { location: { href: "https://shop.example.com/products/a" } } } });
+  await handlers.get("product_viewed")({ id: "e2", clientId: "v", data: { productVariant: { id: "1", price: { amount: 5 } } } });
+  await handlers.get("product_added_to_cart")({ id: "e3", clientId: "v", data: { cartLine: { merchandise: { id: "1" }, quantity: 1 } } });
+  assert.equal(requests.length, 0);
+  await handlers.get("page_viewed")({ id: "e4", clientId: "v", context: { document: { location: { href: "https://shop.example.com/checkouts/cn/abc/thank-you" } } } });
+  await handlers.get("checkout_started")({ id: "e5", clientId: "v", data: { checkout: { totalPrice: { amount: "5" } } } });
+  await handlers.get("checkout_completed")({ id: "e6", clientId: "v", data: { checkout: { order: { id: "9" }, totalPrice: { amount: "5" } } } });
+  assert.deepEqual(requests.map(params => params.get("en")), ["page_view", "begin_checkout", "purchase"]);
+});
+
+test("without the embed cookie the pixel sends storefront events as before", async () => {
+  const { handlers, requests } = runPixelWithBrowser();
+  await handlers.get("page_viewed")({ id: "e1", clientId: "v" });
+  await handlers.get("product_viewed")({ id: "e2", clientId: "v", data: { productVariant: { id: "1", price: { amount: 5 } } } });
+  assert.deepEqual(requests.map(params => params.get("en")), ["page_view", "view_item"]);
+});

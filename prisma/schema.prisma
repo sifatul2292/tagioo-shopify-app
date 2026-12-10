@@ -42,6 +42,7 @@ model StoreConnection {
   measurementId    String
   integrationToken String
   pixelId          String?
+  webGtmId         String?
   status           String   @default("connected")
   lastOrderAt      DateTime?
   lastError        String?

@@ -8,7 +8,7 @@ const actionSource = source.slice(source.indexOf("export const action"), source.
 const saveSource = source.slice(source.indexOf("async function saveConnection"), source.indexOf("const containerStatusText"));
 
 function harness({ connect, create } = {}) {
-  const calls = { connect: [], create: [], pixel: [], upsert: [], unlink: [], release: [], failDisconnect: false };
+  const calls = { connect: [], create: [], pixel: [], upsert: [], unlink: [], release: [], webGtm: [], failDisconnect: false };
   const rows = new Map();
   const linked = { tenantId: "review", tenantName: "Review", trackingDomain: "https://review-track.tagioo.example", measurementId: "G-REVIEW", integrationToken: "t".repeat(64) };
   const ctx = vm.createContext({
@@ -20,6 +20,11 @@ function harness({ connect, create } = {}) {
     db: { storeConnection: {
       findUnique: async ({ where }) => rows.get(where.shop) || null,
       deleteMany: async ({ where }) => { rows.delete(where.shop); },
+      update: async ({ where, data }) => {
+        const row = { ...rows.get(where.shop), ...data };
+        rows.set(where.shop, row);
+        return row;
+      },
       upsert: async ({ where, create: created, update }) => {
         calls.upsert.push({ created, update });
         const row = { ...(rows.get(where.shop) || created), ...update };
@@ -39,6 +44,8 @@ function harness({ connect, create } = {}) {
     releaseStoreInTagioo: async (input) => { calls.release.push(input); return { released: 1 }; },
     deleteWebPixel: async () => {},
     deleteQueuedOrdersForShop: async () => {},
+    setWebGtmMetafield: async (_admin, gtmId) => { calls.webGtm.push(gtmId); },
+    WEB_GTM_ID_PATTERN: /^GTM-[A-Z0-9]{4,12}$/,
   });
   const action = vm.runInContext(`${actionSource}\n${saveSource}\n;action`, ctx);
   const run = (fields) => {
@@ -139,4 +146,32 @@ test("a plan change gets 30 s to reach Tagioo, which may resize the container fi
 test("a store connected without a real Tagioo container is told so instead of 'tracking is active'", () => {
   assert.match(source, /const containerMissing = Boolean\(containerStatus\?\.available\) && !connectedContainer;/);
   assert.match(source, /heading="This store has no Tagioo container"/);
+});
+
+test("web GTM container ID is validated, stored on the app installation and removable", async () => {
+  const { run, calls, rows } = harness();
+  assert.match((await run({ intent: "web-gtm", gtmId: "GTM-ABC1234" })).webGtm.error, /Connect a Tagioo container first/);
+  await run({ intent: "connect", tenantId: "review", containerId: "setup_a" });
+
+  const bad = await run({ intent: "web-gtm", gtmId: "G-ABC1234" });
+  assert.match(bad.webGtm.error, /GTM-ABC1234/);
+  assert.equal(calls.webGtm.length, 0);
+
+  const saved = await run({ intent: "web-gtm", gtmId: " gtm-abc1234 " });
+  assert.equal(saved.webGtm.gtmId, "GTM-ABC1234");
+  assert.deepEqual(calls.webGtm, ["GTM-ABC1234"]);
+  assert.equal(rows.get("reviewer.myshopify.com").webGtmId, "GTM-ABC1234");
+
+  const removed = await run({ intent: "web-gtm", gtmId: "" });
+  assert.equal(removed.webGtm.gtmId, "");
+  assert.deepEqual(calls.webGtm, ["GTM-ABC1234", ""]);
+  assert.equal(rows.get("reviewer.myshopify.com").webGtmId, null);
+});
+
+test("disconnect clears the web GTM container so it stops loading", async () => {
+  const { run, calls } = harness();
+  await run({ intent: "connect", tenantId: "review", containerId: "setup_a" });
+  await run({ intent: "web-gtm", gtmId: "GTM-ABC1234" });
+  await run({ intent: "disconnect" });
+  assert.deepEqual(calls.webGtm, ["GTM-ABC1234", ""]);
 });

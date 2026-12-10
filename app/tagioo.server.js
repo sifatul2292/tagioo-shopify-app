@@ -339,6 +339,35 @@ export async function ensureWebPixel(admin, settings, existingPixelId = null) {
   return result.webPixel;
 }
 
+export const WEB_GTM_ID_PATTERN = /^GTM-[A-Z0-9]{4,12}$/;
+
+// Stores (or clears) the web GTM container ID on the app installation, where
+// the Tagioo web GTM theme app embed reads it (app.metafields.tagioo.web_gtm_id).
+export async function setWebGtmMetafield(admin, gtmId) {
+  const installation = await admin.graphql(`#graphql
+    query TagiooAppInstallation { currentAppInstallation { id } }
+  `);
+  const ownerId = (await installation.json()).data?.currentAppInstallation?.id;
+  if (!ownerId) throw new Error("Shopify did not return this app installation.");
+  const response = gtmId
+    ? await admin.graphql(`#graphql
+        mutation TagiooWebGtmSet($metafields: [MetafieldsSetInput!]!) {
+          metafieldsSet(metafields: $metafields) { userErrors { field message } }
+        }`, {
+        variables: { metafields: [{ ownerId, namespace: "tagioo", key: "web_gtm_id", type: "single_line_text_field", value: gtmId }] },
+      })
+    : await admin.graphql(`#graphql
+        mutation TagiooWebGtmDelete($metafields: [MetafieldIdentifierInput!]!) {
+          metafieldsDelete(metafields: $metafields) { userErrors { field message } }
+        }`, {
+        variables: { metafields: [{ ownerId, namespace: "tagioo", key: "web_gtm_id" }] },
+      });
+  const json = await response.json();
+  const result = gtmId ? json.data?.metafieldsSet : json.data?.metafieldsDelete;
+  if (result?.userErrors?.length) throw new Error(result.userErrors.map((error) => error.message).join(" "));
+  if (!result) throw new Error("Shopify did not save the web GTM container ID.");
+}
+
 export async function deleteWebPixel(admin, pixelId) {
   if (!pixelId) return;
   const response = await admin.graphql(

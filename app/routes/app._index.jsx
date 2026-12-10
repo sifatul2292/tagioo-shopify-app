@@ -1,3 +1,4 @@
+/* global process */
 import { useEffect, useRef, useState } from "react";
 import { useFetcher, useLoaderData, useRevalidator } from "react-router";
 import { useAppBridge } from "@shopify/app-bridge-react";
@@ -29,9 +30,11 @@ import {
   fetchTagiooWorkspace,
   isNetworkError,
   releaseStoreInTagioo,
+  setWebGtmMetafield,
   tagiooAccountLinks,
   tagiooDashboardUrl,
   unlinkTagiooWorkspace,
+  WEB_GTM_ID_PATTERN,
 } from "../tagioo.server";
 
 export const loader = async ({ request }) => {
@@ -66,6 +69,7 @@ export const loader = async ({ request }) => {
   const offer = connection && shopifyBillingEnabled() ? await fetchBillingOffer(session.shop, connection.tenantId) : null;
   return {
     shop: session.shop,
+    apiKey: (typeof process !== "undefined" && process.env.SHOPIFY_API_KEY) || "",
     connection,
     offer,
     prices: PLAN_PRICES_USD,
@@ -131,6 +135,8 @@ export const action = async ({ request }) => {
       await releaseStoreInTagioo({ shop: session.shop, before: new Date().toISOString() });
       service = "Shopify";
       await deleteWebPixel(admin, existing?.pixelId || null);
+      // The web GTM container would keep loading with no Tagioo pixel behind it.
+      if (existing?.webGtmId) await setWebGtmMetafield(admin, "");
       await deleteQueuedOrdersForShop(session.shop);
       await db.storeConnection.deleteMany({ where: { shop: session.shop } });
       return { ok: true, message: "Store disconnected from Tagioo.", connection: null, billing: billingView(null, session.shop) };
@@ -171,6 +177,28 @@ export const action = async ({ request }) => {
       return { dnsCheck: { status: result.status, message } };
     } catch (error) {
       return { dnsCheck: { error: error.message } };
+    }
+  }
+
+  if (intent === "web-gtm") {
+    const existing = await db.storeConnection.findUnique({ where: { shop: session.shop } });
+    if (!existing) return { webGtm: { error: "Connect a Tagioo container first." } };
+    const gtmId = String(form.get("gtmId") || "").trim().toUpperCase();
+    if (gtmId && !WEB_GTM_ID_PATTERN.test(gtmId)) {
+      return { webGtm: { error: "Enter your web container ID, for example GTM-ABC1234." } };
+    }
+    try {
+      await setWebGtmMetafield(admin, gtmId);
+      const updated = await db.storeConnection.update({ where: { shop: session.shop }, data: { webGtmId: gtmId || null } });
+      return {
+        webGtm: {
+          gtmId: updated.webGtmId || "",
+          message: gtmId ? `Saved ${gtmId}.` : "Web GTM container removed. The app pixel sends all storefront events again.",
+        },
+      };
+    } catch (error) {
+      console.error(`[Tagioo] web-gtm failed for ${session.shop}: ${error.message}`);
+      return { webGtm: { error: isNetworkError(error) ? "Shopify could not be reached just now. Please try again." : error.message } };
     }
   }
 
@@ -288,6 +316,63 @@ function containerGuide(dnsTarget) {
   );
 }
 
+// Optional web GTM container for storefront pages (Stape-style setup). The
+// app pixel keeps checkout and purchase, which run no theme code.
+function webGtmSection({ shop, apiKey, dashboardUrl, savedId, fetcher }) {
+  const b = (text) => <s-text type="strong" fontWeight="bold">{text}</s-text>;
+  const busy = fetcher.state !== "idle";
+  const result = fetcher.data?.webGtm;
+  const embedUrl = `https://${shop}/admin/themes/current/editor?context=apps&activateAppId=${apiKey}/web-gtm`;
+  return (
+    <s-section heading="Web GTM container (optional)">
+      <s-stack direction="block" gap="base">
+        <s-paragraph>
+          Want browser tags too, such as the Meta Pixel, Google Ads remarketing, TikTok Pixel, or heatmap and chat tools? Load your own {b("web")} Google Tag Manager container on your store pages. It sends page views, product views and add to cart to your Tagioo server container. Checkout and purchase stay with the Tagioo app pixel, because Shopify runs no theme code on checkout.
+        </s-paragraph>
+        {result?.error ? <s-banner tone="critical">{result.error}</s-banner> : null}
+        {result?.message ? <s-banner tone="success">{result.message}</s-banner> : null}
+        <s-box padding="base" background="subdued" borderRadius="base">
+          <s-stack direction="block" gap="small-200">
+            {b("Set up (about 10 minutes)")}
+            <s-ordered-list>
+              <s-list-item>
+                In <s-link href="https://tagmanager.google.com" target="_blank">Google Tag Manager</s-link>, create a container with target platform {b("Web")} and copy its ID ({b("GTM-…")}).
+              </s-list-item>
+              <s-list-item>
+                In the {dashboardUrl ? <s-link href={dashboardUrl} target="_blank">Tagioo dashboard</s-link> : "Tagioo dashboard"}, open {b("Setup guide")}, choose {b("Shopify")} and download the {b("web container template")}. In GTM, open the web container, choose Admin → Import container, select the file, choose {b("Merge")}, then {b("Publish")}.
+              </s-list-item>
+              <s-list-item>Enter the container ID below and save.</s-list-item>
+              <s-list-item>
+                <s-link href={embedUrl} target="_blank">Turn on the Tagioo web GTM app embed</s-link> in your theme, then {b("Save")} the theme.
+              </s-list-item>
+            </s-ordered-list>
+            <s-paragraph>
+              Remove any other GA4, Meta, Google Ads or TikTok tags from your theme and other apps, or those events count twice. Shopify&apos;s own Facebook &amp; Instagram and Google &amp; YouTube apps also send these events.
+            </s-paragraph>
+          </s-stack>
+        </s-box>
+        <fetcher.Form method="post">
+          <input type="hidden" name="intent" value="web-gtm" />
+          <s-stack direction="inline" gap="base" alignItems="end">
+            <s-text-field label="Web container ID" name="gtmId" placeholder="GTM-ABC1234" defaultValue={savedId} />
+            <s-button type="submit" variant="primary" {...(busy ? { loading: true } : {})}>Save</s-button>
+          </s-stack>
+        </fetcher.Form>
+        {savedId ? (
+          <fetcher.Form method="post">
+            <input type="hidden" name="intent" value="web-gtm" />
+            <input type="hidden" name="gtmId" value="" />
+            <s-paragraph>
+              {b(savedId)} loads on your store pages while the app embed is on. Until then, the app pixel keeps sending storefront events, so nothing is lost.
+            </s-paragraph>
+            <s-button type="submit" variant="tertiary" tone="critical" {...(busy ? { loading: true } : {})}>Remove web container</s-button>
+          </fetcher.Form>
+        ) : null}
+      </s-stack>
+    </s-section>
+  );
+}
+
 export default function Index() {
   const initial = useLoaderData();
   const fetcher = useFetcher();
@@ -296,6 +381,7 @@ export default function Index() {
   const dnsFetcher = useFetcher();
   const templateFetcher = useFetcher();
   const unlinkFetcher = useFetcher();
+  const webGtmFetcher = useFetcher();
   const revalidator = useRevalidator();
   const shopify = useAppBridge();
   const { workspace, dashboardUrl, signupUrl, loginUrl } = initial.tagioo;
@@ -661,6 +747,14 @@ export default function Index() {
           </s-stack>
         </s-section>
       ) : null}
+
+      {connection ? webGtmSection({
+        shop: initial.shop,
+        apiKey: initial.apiKey,
+        dashboardUrl,
+        savedId: webGtmFetcher.data?.webGtm && "gtmId" in webGtmFetcher.data.webGtm ? webGtmFetcher.data.webGtm.gtmId : connection.webGtmId || "",
+        fetcher: webGtmFetcher,
+      }) : null}
 
       <s-section slot="aside" heading="What Tagioo installs">
         <s-unordered-list>

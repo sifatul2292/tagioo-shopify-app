@@ -182,8 +182,29 @@ register(({ analytics, settings, init, browser }) => {
     };
   };
 
-  analytics.subscribe("page_viewed", (event) => send("page_view", event));
-  analytics.subscribe("product_viewed", (event) => {
+  // With the optional web GTM container (Tagioo web GTM theme app embed),
+  // storefront pages send page_view, view_item and add_to_cart through web GTM,
+  // so the pixel keeps only checkout pages and checkout events; otherwise they
+  // count twice. The embed marks each storefront page it runs on with a
+  // short-lived tagioo_wgtm cookie. Checking that (not a saved setting) means a
+  // store that saved a GTM ID but never turned the embed on loses nothing.
+  const webGtmActive = async () => {
+    try {
+      return String((await browser?.cookie?.get("tagioo_wgtm")) || "") === "1";
+    } catch {
+      return false;
+    }
+  };
+  const onCheckout = (event) => {
+    const href = String(event.context?.document?.location?.href || init?.context?.document?.location?.href || "");
+    return /\/checkouts?\/|\/orders\/|\/thank[-_]you/i.test(href);
+  };
+  analytics.subscribe("page_viewed", async (event) => {
+    if (!onCheckout(event) && await webGtmActive()) return undefined;
+    return send("page_view", event);
+  });
+  analytics.subscribe("product_viewed", async (event) => {
+    if (await webGtmActive()) return undefined;
     const variant = event.data?.productVariant;
     return send("view_item", event, {
       value: money(variant?.price),
@@ -191,7 +212,8 @@ register(({ analytics, settings, init, browser }) => {
       items: [{ id: variant?.product?.id || variant?.id, name: variant?.product?.title || variant?.title, price: variant?.price, quantity: 1 }],
     });
   });
-  analytics.subscribe("product_added_to_cart", (event) => {
+  analytics.subscribe("product_added_to_cart", async (event) => {
+    if (await webGtmActive()) return undefined;
     const line = event.data?.cartLine;
     return send("add_to_cart", event, {
       value: money(line?.cost?.totalAmount),

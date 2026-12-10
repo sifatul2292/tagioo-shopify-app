@@ -1,0 +1,42 @@
+{%- comment -%}
+  Optional web GTM container for storefront pages. The merchant enters the
+  GTM ID in the Tagioo app, which stores it on the app installation; turning
+  this app embed on in the theme editor loads it. Checkout and purchase stay
+  with the Tagioo app pixel (checkout runs no theme code).
+{%- endcomment -%}
+{%- assign tagioo_gtm_id = app.metafields.tagioo.web_gtm_id.value | strip -%}
+{%- if tagioo_gtm_id != blank -%}
+  {%- assign tagioo_variant = product.selected_or_first_available_variant -%}
+  <script>
+    // Inline so it runs before the Tagioo app pixel reports this page view:
+    // tells the pixel that storefront events go through web GTM (see
+    // tagioo-web-gtm.js). Short-lived, refreshed on every storefront page.
+    if ({{ tagioo_gtm_id | json }}.match(/^GTM-[A-Z0-9]{4,12}$/i)) {
+      document.cookie = "tagioo_wgtm=1; max-age=1800; path=/; SameSite=Lax" + (location.protocol === "https:" ? "; Secure" : "");
+    }
+    window.tagiooShopify = {
+      gtmId: {{ tagioo_gtm_id | json }},
+      currency: {{ cart.currency.iso_code | json }}
+      {%- if request.page_type == 'product' and product -%},
+      product: {
+        id: {{ product.id | json }},
+        title: {{ product.title | json }},
+        variantId: {{ tagioo_variant.id | json }},
+        variantTitle: {{ tagioo_variant.title | json }},
+        price: {{ tagioo_variant.price | divided_by: 100.0 | json }},
+        brand: {{ product.vendor | json }},
+        category: {{ product.type | json }}
+      }
+      {%- endif %}
+    };
+  </script>
+  <script src="{{ 'tagioo-web-gtm.js' | asset_url }}" defer></script>
+{%- endif -%}
+
+{% schema %}
+{
+  "name": "Tagioo web GTM",
+  "target": "head",
+  "settings": []
+}
+{% endschema %}
