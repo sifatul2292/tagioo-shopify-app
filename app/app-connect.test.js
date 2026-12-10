@@ -7,7 +7,7 @@ const source = readFileSync(new URL("./routes/app._index.jsx", import.meta.url),
 const actionSource = source.slice(source.indexOf("export const action"), source.indexOf("// Installs or updates the app pixel")).replace("export ", "");
 const saveSource = source.slice(source.indexOf("async function saveConnection"), source.indexOf("const containerStatusText"));
 
-function harness({ connect, create } = {}) {
+function harness({ connect, create, published = "published", embed = "on" } = {}) {
   const calls = { connect: [], create: [], pixel: [], upsert: [], unlink: [], release: [], webGtm: [], failDisconnect: false };
   const rows = new Map();
   const linked = { tenantId: "review", tenantName: "Review", trackingDomain: "https://review-track.tagioo.example", measurementId: "G-REVIEW", integrationToken: "t".repeat(64) };
@@ -46,6 +46,10 @@ function harness({ connect, create } = {}) {
     deleteQueuedOrdersForShop: async () => {},
     setWebGtmMetafield: async (_admin, gtmId) => { calls.webGtm.push(gtmId); },
     WEB_GTM_ID_PATTERN: /^GTM-[A-Z0-9]{4,12}$/,
+    checkWebGtmPublished: async () => published,
+    checkWebGtmEmbed: async () => embed,
+    fetchWebTemplate: async (input) => { calls.webTemplate = input; return { fileName: "tagioo-shopify-web-template.json", template: { exportFormatVersion: 2 } }; },
+    runTrackingTest: async () => { throw new Error("fetch failed"); },
   });
   const action = vm.runInContext(`${actionSource}\n${saveSource}\n;action`, ctx);
   const run = (fields) => {
@@ -174,4 +178,23 @@ test("disconnect clears the web GTM container so it stops loading", async () => 
   await run({ intent: "web-gtm", gtmId: "GTM-ABC1234" });
   await run({ intent: "disconnect" });
   assert.deepEqual(calls.webGtm, ["GTM-ABC1234", ""]);
+});
+
+test("saving a web container ID checks it is published and the app embed is on", async () => {
+  const { run } = harness({ published: "not_published", embed: "off" });
+  await run({ intent: "connect", tenantId: "review", containerId: "setup_a" });
+  const saved = await run({ intent: "web-gtm", gtmId: "GTM-ABC1234" });
+  assert.deepEqual({ ...saved.webGtm.check }, { published: "not_published", embed: "off" });
+  const checked = await run({ intent: "web-gtm-check" });
+  assert.deepEqual({ ...checked.webGtmCheck }, { published: "not_published", embed: "off" });
+});
+
+test("check setup and template download need a connected store; tracking test errors read plainly", async () => {
+  const { run, calls } = harness();
+  assert.match((await run({ intent: "web-gtm-check" })).webGtmCheck.error, /Save your web container ID first/);
+  await run({ intent: "connect", tenantId: "review", containerId: "setup_a" });
+  const template = await run({ intent: "web-template" });
+  assert.equal(template.webTemplate.fileName, "tagioo-shopify-web-template.json");
+  assert.equal(calls.webTemplate.tenantId, "review");
+  assert.match((await run({ intent: "tracking-test" })).trackingTest.error, /could not be reached/);
 });

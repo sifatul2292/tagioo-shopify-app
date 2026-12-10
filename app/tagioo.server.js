@@ -220,6 +220,59 @@ export async function fetchServerTemplate({ shop, tenantId }) {
   return signedTagiooPost("/api/integrations/shopify/workspace", { shop, intent: "server-template", tenantId });
 }
 
+// The Shopify web GTM container template for this store's Tagioo container.
+export async function fetchWebTemplate({ shop, tenantId }) {
+  requireAppLink();
+  return signedTagiooPost("/api/integrations/shopify/workspace", { shop, intent: "web-template", tenantId });
+}
+
+// Tagioo's tracking self-test for this store's container: published server
+// container, GA4 credentials and a Meta test event.
+export async function runTrackingTest({ shop, tenantId }) {
+  requireAppLink();
+  return signedTagiooPost("/api/integrations/shopify/workspace", { shop, intent: "verify-tracking", tenantId }, 30_000);
+}
+
+// Google serves gtm.js for a web container only once it has been published,
+// so a 404 means a wrong ID or a container that was never published.
+export async function checkWebGtmPublished(gtmId, fetchImpl = fetch) {
+  try {
+    const response = await fetchImpl(`https://www.googletagmanager.com/gtm.js?id=${encodeURIComponent(gtmId)}`, { signal: AbortSignal.timeout(8_000) });
+    if (response.ok) return "published";
+    return response.status === 404 ? "not_published" : "unknown";
+  } catch {
+    return "unknown";
+  }
+}
+
+// Whether the Tagioo web GTM app embed is on: the store's home page then
+// carries the embed script and the container ID. Needs no theme scope.
+export async function checkWebGtmEmbed(admin, gtmId, fetchImpl = fetch) {
+  let url = "";
+  try {
+    const response = await admin.graphql(`#graphql
+      query TagiooPrimaryDomain { shop { primaryDomain { url } } }
+    `);
+    url = (await response.json()).data?.shop?.primaryDomain?.url || "";
+  } catch {
+    return "unknown";
+  }
+  if (!url) return "unknown";
+  try {
+    const page = await fetchImpl(url, {
+      redirect: "follow",
+      headers: { "user-agent": "Mozilla/5.0 (compatible; TagiooSetupCheck/1.0)" },
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (/\/password\/?$/.test(new URL(page.url || url).pathname)) return "password";
+    if (!page.ok) return "unknown";
+    const html = await page.text();
+    return html.includes("tagioo-web-gtm.js") && html.includes(gtmId) ? "on" : "off";
+  } catch {
+    return "unknown";
+  }
+}
+
 export async function sendOrderToTagioo({ shop, order, topic }) {
   const connection = await db.storeConnection.findUnique({ where: { shop } });
   if (!connection || connection.status !== "connected") return { skipped: true };

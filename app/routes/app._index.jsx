@@ -20,6 +20,10 @@ import {
 import { deleteQueuedOrdersForShop } from "../order-delivery.server";
 import {
   checkTagiooDns,
+  checkWebGtmEmbed,
+  checkWebGtmPublished,
+  fetchWebTemplate,
+  runTrackingTest,
   connectTagiooContainer,
   createTagiooContainer,
   createTagiooWorkspace,
@@ -190,15 +194,48 @@ export const action = async ({ request }) => {
     try {
       await setWebGtmMetafield(admin, gtmId);
       const updated = await db.storeConnection.update({ where: { shop: session.shop }, data: { webGtmId: gtmId || null } });
+      if (!gtmId) {
+        return { webGtm: { gtmId: "", message: "Web GTM container removed. The app pixel sends all storefront events again." } };
+      }
+      const published = await checkWebGtmPublished(gtmId);
       return {
         webGtm: {
           gtmId: updated.webGtmId || "",
-          message: gtmId ? `Saved ${gtmId}.` : "Web GTM container removed. The app pixel sends all storefront events again.",
+          message: `Saved ${gtmId}.`,
+          check: { published, embed: await checkWebGtmEmbed(admin, gtmId) },
         },
       };
     } catch (error) {
       console.error(`[Tagioo] web-gtm failed for ${session.shop}: ${error.message}`);
       return { webGtm: { error: isNetworkError(error) ? "Shopify could not be reached just now. Please try again." : error.message } };
+    }
+  }
+
+  if (intent === "web-gtm-check") {
+    const existing = await db.storeConnection.findUnique({ where: { shop: session.shop } });
+    if (!existing?.webGtmId) return { webGtmCheck: { error: "Save your web container ID first." } };
+    const [published, embed] = await Promise.all([
+      checkWebGtmPublished(existing.webGtmId),
+      checkWebGtmEmbed(admin, existing.webGtmId),
+    ]);
+    return { webGtmCheck: { published, embed } };
+  }
+
+  if (intent === "web-template") {
+    const existing = await db.storeConnection.findUnique({ where: { shop: session.shop } });
+    try {
+      return { webTemplate: await fetchWebTemplate({ shop: session.shop, tenantId: existing?.tenantId || "" }) };
+    } catch (error) {
+      return { webTemplate: { error: isNetworkError(error) ? "Tagioo could not be reached just now. Please try again." : error.message } };
+    }
+  }
+
+  if (intent === "tracking-test") {
+    const existing = await db.storeConnection.findUnique({ where: { shop: session.shop } });
+    try {
+      return { trackingTest: await runTrackingTest({ shop: session.shop, tenantId: existing?.tenantId || "" }) };
+    } catch (error) {
+      return { trackingTest: { error: isNetworkError(error) ? "Tagioo could not be reached just now. Please try again." : error.message } };
     }
   }
 
@@ -317,60 +354,202 @@ function containerGuide(dnsTarget) {
 }
 
 // Optional web GTM container for storefront pages (Stape-style setup). The
-// app pixel keeps checkout and purchase, which run no theme code.
-function webGtmSection({ shop, apiKey, dashboardUrl, savedId, fetcher }) {
+// app pixel keeps checkout and purchase, which run no theme code. Laid out as
+// a checklist that Tagioo checks itself, and folded away once it all works.
+const CHECK_TEXT = {
+  published: {
+    published: ["done", "Published. Google serves this container."],
+    not_published: ["warn", "Google can't find a published container with this ID. Check the ID, then click Publish in GTM."],
+    unknown: ["unknown", "Google could not be reached to check. Try again in a minute."],
+  },
+  embed: {
+    on: ["done", "On. The container loads on your store pages."],
+    off: ["todo", "Not on yet. Turn it on, click Save in the theme editor, then check again."],
+    password: ["unknown", "Your store is password-protected, so Tagioo can't look. Turn the app embed on and save the theme."],
+    unknown: ["unknown", "Your store could not be reached to check. Try again in a minute."],
+  },
+};
+
+function stepBadge(state) {
+  if (state === "done") return <s-badge tone="success">Done</s-badge>;
+  if (state === "warn") return <s-badge tone="warning">Needs attention</s-badge>;
+  if (state === "unknown") return <s-badge>Not checked</s-badge>;
+  return <s-badge tone="neutral">To do</s-badge>;
+}
+
+function checklistStep(number, title, state, body, note) {
+  return (
+    <s-stack direction="block" gap="small-200">
+      <s-stack direction="inline" gap="small-200" alignItems="center">
+        <s-text type="strong">{number}. {title}</s-text>
+        {stepBadge(state)}
+      </s-stack>
+      {body}
+      {note ? <s-text tone={state === "warn" ? "critical" : "subdued"}>{note}</s-text> : null}
+    </s-stack>
+  );
+}
+
+function webGtmStates(savedId, check) {
+  const published = savedId && check?.published ? CHECK_TEXT.published[check.published] || CHECK_TEXT.published.unknown : null;
+  const embed = savedId && check?.embed ? CHECK_TEXT.embed[check.embed] || CHECK_TEXT.embed.unknown : null;
+  return {
+    published: published || [savedId ? "unknown" : "todo", ""],
+    embed: embed || [savedId ? "unknown" : "todo", ""],
+    allDone: Boolean(savedId && check?.published === "published" && check?.embed === "on"),
+  };
+}
+
+function webGtmSection({ shop, apiKey, savedId, check, showSteps, setShowSteps, fetcher, checkFetcher, templateFetcher }) {
   const b = (text) => <s-text type="strong" fontWeight="bold">{text}</s-text>;
   const busy = fetcher.state !== "idle";
+  const checking = checkFetcher.state !== "idle" || (busy && fetcher.formData?.get("gtmId"));
   const result = fetcher.data?.webGtm;
+  const checkError = checkFetcher.data?.webGtmCheck?.error;
   const embedUrl = `https://${shop}/admin/themes/current/editor?context=apps&activateAppId=${apiKey}/web-gtm`;
+  const states = webGtmStates(savedId, check);
+  const checkButton = savedId ? (
+    <checkFetcher.Form method="post">
+      <input type="hidden" name="intent" value="web-gtm-check" />
+      <s-button type="submit" {...(checking ? { loading: true } : {})}>Check setup</s-button>
+    </checkFetcher.Form>
+  ) : null;
+  const removeButton = savedId ? (
+    <fetcher.Form method="post">
+      <input type="hidden" name="intent" value="web-gtm" />
+      <input type="hidden" name="gtmId" value="" />
+      <s-button type="submit" variant="tertiary" tone="critical" {...(busy ? { loading: true } : {})}>Remove web container</s-button>
+    </fetcher.Form>
+  ) : null;
+
+  if (states.allDone && !showSteps) {
+    return (
+      <s-section heading="Web GTM container">
+        <s-stack direction="block" gap="base">
+          <s-banner tone="success">
+            Web GTM is working: {b(savedId)} loads on your store pages and sends page views, product views and add to cart to your Tagioo server container. Checkout and purchase come from the Tagioo app pixel.
+          </s-banner>
+          <s-stack direction="inline" gap="base">
+            {checkButton}
+            <s-button variant="tertiary" onClick={() => setShowSteps(true)}>Show setup steps</s-button>
+            {removeButton}
+          </s-stack>
+        </s-stack>
+      </s-section>
+    );
+  }
+
   return (
     <s-section heading="Web GTM container (optional)">
       <s-stack direction="block" gap="base">
         <s-paragraph>
-          Want browser tags too, such as the Meta Pixel, Google Ads remarketing, TikTok Pixel, or heatmap and chat tools? Load your own {b("web")} Google Tag Manager container on your store pages. It sends page views, product views and add to cart to your Tagioo server container. Checkout and purchase stay with the Tagioo app pixel, because Shopify runs no theme code on checkout.
+          Want browser tags too, such as the Meta Pixel, Google Ads remarketing, TikTok Pixel, or heatmap and chat tools? Load your own {b("web")} Google Tag Manager container on your store pages. It sends page views, product views and add to cart to your Tagioo server container. Checkout and purchase stay with the Tagioo app pixel, because Shopify runs no theme code on checkout. Tagioo checks each step for you.
         </s-paragraph>
         {result?.error ? <s-banner tone="critical">{result.error}</s-banner> : null}
-        {result?.message ? <s-banner tone="success">{result.message}</s-banner> : null}
-        <s-box padding="base" background="subdued" borderRadius="base">
+        {checkError ? <s-banner tone="critical">{checkError}</s-banner> : null}
+        {result?.message && !result.error ? <s-banner tone="success">{result.message}</s-banner> : null}
+
+        {checklistStep(1, "Create a web container", savedId ? "done" : "todo", (
+          <s-paragraph>
+            In <s-link href="https://tagmanager.google.com" target="_blank">Google Tag Manager</s-link>, create a container with target platform {b("Web")} and copy its ID ({b("GTM-…")}).
+          </s-paragraph>
+        ))}
+        <s-divider />
+        {checklistStep(2, "Import the Tagioo template and publish", states.published[0], (
           <s-stack direction="block" gap="small-200">
-            {b("Set up (about 10 minutes)")}
-            <s-ordered-list>
-              <s-list-item>
-                In <s-link href="https://tagmanager.google.com" target="_blank">Google Tag Manager</s-link>, create a container with target platform {b("Web")} and copy its ID ({b("GTM-…")}).
-              </s-list-item>
-              <s-list-item>
-                In the {dashboardUrl ? <s-link href={dashboardUrl} target="_blank">Tagioo dashboard</s-link> : "Tagioo dashboard"}, open {b("Setup guide")}, choose {b("Shopify")} and download the {b("web container template")}. In GTM, open the web container, choose Admin → Import container, select the file, choose {b("Merge")}, then {b("Publish")}.
-              </s-list-item>
-              <s-list-item>Enter the container ID below and save.</s-list-item>
-              <s-list-item>
-                <s-link href={embedUrl} target="_blank">Turn on the Tagioo web GTM app embed</s-link> in your theme, then {b("Save")} the theme.
-              </s-list-item>
-            </s-ordered-list>
             <s-paragraph>
-              Remove any other GA4, Meta, Google Ads or TikTok tags from your theme and other apps, or those events count twice. Shopify&apos;s own Facebook &amp; Instagram and Google &amp; YouTube apps also send these events.
+              In GTM, open the web container, choose Admin → Import container, select this file, choose {b("Merge")}, then click {b("Submit")} → {b("Publish")}.
             </s-paragraph>
+            <templateFetcher.Form method="post">
+              <input type="hidden" name="intent" value="web-template" />
+              <s-button type="submit" {...(templateFetcher.state !== "idle" ? { loading: true } : {})}>Download web container template</s-button>
+            </templateFetcher.Form>
+            <s-text tone="subdued">The template sends GA4 and, when your container has a Meta Pixel ID, the Meta Pixel. For Google Ads or TikTok browser tags, generate it in the Tagioo Setup guide instead.</s-text>
           </s-stack>
-        </s-box>
-        <fetcher.Form method="post">
-          <input type="hidden" name="intent" value="web-gtm" />
-          <s-stack direction="inline" gap="base" alignItems="end">
-            <s-text-field label="Web container ID" name="gtmId" placeholder="GTM-ABC1234" defaultValue={savedId} />
-            <s-button type="submit" variant="primary" {...(busy ? { loading: true } : {})}>Save</s-button>
-          </s-stack>
-        </fetcher.Form>
-        {savedId ? (
+        ), states.published[1])}
+        <s-divider />
+        {checklistStep(3, "Enter the container ID", savedId ? "done" : "todo", (
           <fetcher.Form method="post">
             <input type="hidden" name="intent" value="web-gtm" />
-            <input type="hidden" name="gtmId" value="" />
-            <s-paragraph>
-              {b(savedId)} loads on your store pages while the app embed is on. Until then, the app pixel keeps sending storefront events, so nothing is lost.
-            </s-paragraph>
-            <s-button type="submit" variant="tertiary" tone="critical" {...(busy ? { loading: true } : {})}>Remove web container</s-button>
+            <s-stack direction="inline" gap="base" alignItems="end">
+              <s-text-field label="Web container ID" name="gtmId" placeholder="GTM-ABC1234" defaultValue={savedId} />
+              <s-button type="submit" variant="primary" {...(busy ? { loading: true } : {})}>Save</s-button>
+            </s-stack>
           </fetcher.Form>
-        ) : null}
+        ))}
+        <s-divider />
+        {checklistStep(4, "Turn on the app embed", states.embed[0], (
+          <s-paragraph>
+            <s-link href={embedUrl} target="_blank">Open the theme editor with the Tagioo web GTM app embed</s-link>, make sure it is on, then click {b("Save")}. Until it is on, the app pixel keeps sending storefront events, so nothing is lost.
+          </s-paragraph>
+        ), states.embed[1])}
+
+        <s-banner tone="warning">
+          Remove any other GA4, Meta, Google Ads or TikTok tags from your theme and other apps (including Shopify&apos;s Facebook &amp; Instagram and Google &amp; YouTube apps), or those events count twice.
+        </s-banner>
+        <s-stack direction="inline" gap="base">
+          {checkButton}
+          {states.allDone ? <s-button variant="tertiary" onClick={() => setShowSteps(false)}>Hide setup steps</s-button> : null}
+          {removeButton}
+        </s-stack>
       </s-stack>
     </s-section>
   );
+}
+
+// Tagioo's tracking self-test, run from Shopify admin. GA4 API secret and
+// Meta are optional for a Shopify store, so missing ones are shown as such
+// rather than as failures.
+function trackingTestRows(result) {
+  if (!result?.checks) return [];
+  const { checks } = result;
+  return [
+    ["Server container", checks.container?.ok ? "done" : "warn", checks.container?.detail || ""],
+    result.hasApiSecret
+      ? ["GA4", checks.ga4?.ok ? "done" : "warn", checks.ga4?.detail || ""]
+      : ["GA4", "unknown", "No GA4 API secret saved, so Tagioo can't test GA4 directly (optional). The server container check above covers the GA4 client."],
+    result.hasMeta
+      ? ["Meta Conversions API", checks.meta?.ok ? "done" : "warn", checks.meta?.detail || ""]
+      : ["Meta Conversions API", "unknown", "Not set up. Add your Meta Pixel ID and access token in the Tagioo dashboard."],
+  ];
+}
+
+function trackingTestBlock(fetcher) {
+  const result = fetcher.data?.trackingTest;
+  const rows = trackingTestRows(result);
+  return (
+    <s-stack direction="block" gap="small-200">
+      <s-text type="strong">Tracking test</s-text>
+      <s-paragraph>Checks that your server container is published and that its GA4 and Meta connections work. Meta gets one test event, which shows only in Events Manager → Test events.</s-paragraph>
+      {result?.error ? <s-banner tone="critical">{result.error}</s-banner> : null}
+      {rows.map(([name, state, detail]) => (
+        <s-stack key={name} direction="block" gap="small-100">
+          <s-stack direction="inline" gap="small-200" alignItems="center">
+            <s-text>{name}</s-text>
+            {stepBadge(state)}
+          </s-stack>
+          {detail ? <s-text tone={state === "warn" ? "critical" : "subdued"}>{detail}</s-text> : null}
+        </s-stack>
+      ))}
+      <fetcher.Form method="post">
+        <input type="hidden" name="intent" value="tracking-test" />
+        <s-button type="submit" {...(fetcher.state !== "idle" ? { loading: true } : {})}>{rows.length ? "Run the test again" : "Run tracking test"}</s-button>
+      </fetcher.Form>
+    </s-stack>
+  );
+}
+
+// Downloads a GTM template the merchant imports into Google Tag Manager.
+function downloadJson(template, fileName) {
+  const blob = new Blob([JSON.stringify(template, null, 2)], { type: "application/json" });
+  const href = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = href;
+  anchor.download = fileName;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  setTimeout(() => URL.revokeObjectURL(href), 10_000);
 }
 
 export default function Index() {
@@ -382,6 +561,10 @@ export default function Index() {
   const templateFetcher = useFetcher();
   const unlinkFetcher = useFetcher();
   const webGtmFetcher = useFetcher();
+  const webCheckFetcher = useFetcher();
+  const webTemplateFetcher = useFetcher();
+  const trackingTestFetcher = useFetcher();
+  const [showWebGtmSteps, setShowWebGtmSteps] = useState(false);
   const revalidator = useRevalidator();
   const shopify = useAppBridge();
   const { workspace, dashboardUrl, signupUrl, loginUrl } = initial.tagioo;
@@ -487,6 +670,32 @@ export default function Index() {
   const containerMissing = Boolean(containerStatus?.available) && !connectedContainer;
   const setupComplete = containerLive && Boolean(connectedContainer?.setupDone);
 
+  const webGtmId = webGtmFetcher.data?.webGtm && "gtmId" in webGtmFetcher.data.webGtm
+    ? webGtmFetcher.data.webGtm.gtmId
+    : connection?.webGtmId || "";
+  // The latest check wins: from Save (published + embed) or from Check setup.
+  const [webGtmCheck, setWebGtmCheck] = useState(null);
+  useEffect(() => {
+    const check = webCheckFetcher.data?.webGtmCheck;
+    if (check && !check.error) setWebGtmCheck(check);
+  }, [webCheckFetcher.data]);
+  useEffect(() => {
+    const saved = webGtmFetcher.data?.webGtm;
+    if (saved && !saved.error) setWebGtmCheck(saved.check || null);
+  }, [webGtmFetcher.data]);
+  const webCheckSubmit = webCheckFetcher.submit;
+  const webGtmIdOnLoad = initial.connection?.webGtmId || "";
+  useEffect(() => {
+    // Opening the app re-checks a saved web container, so the checklist is current.
+    if (webGtmIdOnLoad) webCheckSubmit({ intent: "web-gtm-check" }, { method: "post" });
+  }, [webGtmIdOnLoad, webCheckSubmit]);
+  useEffect(() => {
+    const result = webTemplateFetcher.data?.webTemplate;
+    if (!result) return;
+    if (result.error) shopify.toast.show(result.error, { isError: true });
+    else downloadJson(result.template, result.fileName || "tagioo-shopify-web-template.json");
+  }, [webTemplateFetcher.data, shopify]);
+
   // Hand the template to the browser as a file the merchant imports into GTM.
   useEffect(() => {
     const result = templateFetcher.data?.serverTemplate;
@@ -495,15 +704,7 @@ export default function Index() {
       shopify.toast.show(result.error, { isError: true });
       return;
     }
-    const blob = new Blob([JSON.stringify(result.template, null, 2)], { type: "application/json" });
-    const href = URL.createObjectURL(blob);
-    const anchor = document.createElement("a");
-    anchor.href = href;
-    anchor.download = result.fileName || "tagioo-server-template.json";
-    document.body.appendChild(anchor);
-    anchor.click();
-    anchor.remove();
-    setTimeout(() => URL.revokeObjectURL(href), 10_000);
+    downloadJson(result.template, result.fileName || "tagioo-server-template.json");
     // Tagioo now counts the template step as done; reload the steps.
     setTimeout(() => statusSubmit({ intent: "container-status" }, { method: "post" }), 1_500);
   }, [templateFetcher.data, shopify, statusSubmit]);
@@ -744,6 +945,12 @@ export default function Index() {
                 </s-stack>
               </>
             )}
+            {containerLive ? (
+              <>
+                <s-divider />
+                {trackingTestBlock(trackingTestFetcher)}
+              </>
+            ) : null}
           </s-stack>
         </s-section>
       ) : null}
@@ -751,9 +958,13 @@ export default function Index() {
       {connection ? webGtmSection({
         shop: initial.shop,
         apiKey: initial.apiKey,
-        dashboardUrl,
-        savedId: webGtmFetcher.data?.webGtm && "gtmId" in webGtmFetcher.data.webGtm ? webGtmFetcher.data.webGtm.gtmId : connection.webGtmId || "",
+        savedId: webGtmId,
+        check: webGtmCheck,
+        showSteps: showWebGtmSteps,
+        setShowSteps: setShowWebGtmSteps,
         fetcher: webGtmFetcher,
+        checkFetcher: webCheckFetcher,
+        templateFetcher: webTemplateFetcher,
       }) : null}
 
       <s-section slot="aside" heading="What Tagioo installs">
