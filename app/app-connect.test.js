@@ -51,6 +51,7 @@ function harness({ connect, create, published = "published", embed = "on" } = {}
     fetchWebTemplate: async (input) => { calls.webTemplate = input; return { fileName: "tagioo-shopify-web-template.json", template: { exportFormatVersion: 2 } }; },
     runTrackingTest: async () => { throw new Error("fetch failed"); },
     fetchMetaPixelId: async () => ({ metaPixelId: "850687304175773" }),
+    startGtmPreview: async (input) => (input.tenantId === "review" ? { ok: true, enabled: true, running: true, expiresAt: "2026-12-10T20:01:34.265Z" } : { ok: true, enabled: false }),
     buildCheckoutPixel: (id) => `const TAGIOO_META_PIXEL_ID = "${id}";`,
   });
   const action = vm.runInContext(`${actionSource}\n${saveSource}\n;action`, ctx);
@@ -216,4 +217,13 @@ test("checkout pixel code is built from the store's Meta Pixel ID", async () => 
   await run({ intent: "connect", tenantId: "review", containerId: "setup_a" });
   const result = await run({ intent: "checkout-pixel" });
   assert.match(result.checkoutPixel.code, /TAGIOO_META_PIXEL_ID = "850687304175773"/);
+});
+
+test("GTM Preview starts the store's preview server or explains it is not set up", async () => {
+  const { run } = harness();
+  const before = await run({ intent: "gtm-preview" });
+  assert.match(before.gtmPreview.error, /isn't set up/);
+  await run({ intent: "connect", tenantId: "review", containerId: "setup_a" });
+  const result = await run({ intent: "gtm-preview" });
+  assert.equal(JSON.stringify(result.gtmPreview), JSON.stringify({ running: true, expiresAt: "2026-12-10T20:01:34.265Z" }));
 });

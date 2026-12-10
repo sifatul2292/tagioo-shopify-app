@@ -226,6 +226,13 @@ export async function fetchWebTemplate({ shop, tenantId }) {
   return signedTagiooPost("/api/integrations/shopify/workspace", { shop, intent: "web-template", tenantId });
 }
 
+// Starts (or extends) the on-demand GTM server Preview for this store's Tagioo
+// container. Tagioo runs the preview server for 60 minutes.
+export async function startGtmPreview({ shop, tenantId }) {
+  requireAppLink();
+  return signedTagiooPost("/api/integrations/shopify/workspace", { shop, intent: "preview-start", tenantId });
+}
+
 // The Meta Pixel ID of this store's Tagioo container, for the checkout pixel.
 export async function fetchMetaPixelId({ shop, tenantId }) {
   requireAppLink();

@@ -24,6 +24,7 @@ import {
   checkWebGtmEmbed,
   checkWebGtmPublished,
   fetchMetaPixelId,
+  startGtmPreview,
   fetchWebTemplate,
   runTrackingTest,
   connectTagiooContainer,
@@ -244,6 +245,17 @@ export const action = async ({ request }) => {
       return { checkoutPixel: result.error ? { error: result.error } : { code: buildCheckoutPixel(result.metaPixelId) } };
     } catch (error) {
       return { checkoutPixel: { error: isNetworkError(error) ? "Tagioo could not be reached just now. Please try again." : error.message } };
+    }
+  }
+
+  if (intent === "gtm-preview") {
+    const existing = await db.storeConnection.findUnique({ where: { shop: session.shop } });
+    try {
+      const result = await startGtmPreview({ shop: session.shop, tenantId: existing?.tenantId || "" });
+      if (result.enabled === false) return { gtmPreview: { error: "GTM Preview isn't set up for this container yet. Contact Tagioo support." } };
+      return { gtmPreview: { running: Boolean(result.running), expiresAt: result.expiresAt || "" } };
+    } catch (error) {
+      return { gtmPreview: { error: isNetworkError(error) ? "Tagioo could not be reached just now. Please try again." : error.message } };
     }
   }
 
@@ -588,6 +600,27 @@ function trackingTestBlock(fetcher) {
   );
 }
 
+// GTM server Preview: Tagioo starts a preview server on demand (60 minutes),
+// otherwise Preview in GTM shows 502 Bad Gateway.
+function gtmPreviewBlock(fetcher) {
+  const result = fetcher.data?.gtmPreview;
+  const until = result?.expiresAt ? new Date(result.expiresAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "";
+  return (
+    <s-stack direction="block" gap="small-200">
+      <s-text type="strong">GTM server Preview</s-text>
+      <s-paragraph>To debug your server container in Google Tag Manager, start Preview here first, then click Preview in your server container. Preview runs for 60 minutes; start it again to extend.</s-paragraph>
+      {result?.error ? <s-banner tone="critical">{result.error}</s-banner> : null}
+      {result?.running ? (
+        <s-banner tone="success">Preview is ready{until ? ` until ${until}` : ""}. Now open your server container in <s-link href="https://tagmanager.google.com/" target="_blank">Google Tag Manager</s-link> and click Preview. If GTM still can&apos;t connect, check Admin → Container Settings → Server container URL is your tracking domain.</s-banner>
+      ) : null}
+      <fetcher.Form method="post">
+        <input type="hidden" name="intent" value="gtm-preview" />
+        <s-button type="submit" {...(fetcher.state !== "idle" ? { loading: true } : {})}>{result?.running ? "Extend Preview" : "Start GTM Preview"}</s-button>
+      </fetcher.Form>
+    </s-stack>
+  );
+}
+
 // Downloads a GTM template the merchant imports into Google Tag Manager.
 function downloadJson(template, fileName) {
   const blob = new Blob([JSON.stringify(template, null, 2)], { type: "application/json" });
@@ -614,6 +647,7 @@ export default function Index() {
   const webTemplateFetcher = useFetcher();
   const trackingTestFetcher = useFetcher();
   const checkoutPixelFetcher = useFetcher();
+  const gtmPreviewFetcher = useFetcher();
   const [showWebGtmSteps, setShowWebGtmSteps] = useState(false);
   const revalidator = useRevalidator();
   const shopify = useAppBridge();
@@ -803,6 +837,8 @@ export default function Index() {
               <>
                 <s-divider />
                 {trackingTestBlock(trackingTestFetcher)}
+                <s-divider />
+                {gtmPreviewBlock(gtmPreviewFetcher)}
                 <s-divider />
               </>
             ) : null}
