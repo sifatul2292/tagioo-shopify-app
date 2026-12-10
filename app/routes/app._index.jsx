@@ -192,7 +192,7 @@ export const action = async ({ request }) => {
       return { webGtm: { error: "Enter your web container ID, for example GTM-ABC1234." } };
     }
     try {
-      await setWebGtmMetafield(admin, gtmId);
+      await setWebGtmMetafield(admin, gtmId, existing.trackingDomain);
       const updated = await db.storeConnection.update({ where: { shop: session.shop }, data: { webGtmId: gtmId || null } });
       if (!gtmId) {
         return { webGtm: { gtmId: "", message: "Web GTM container removed. The app pixel sends all storefront events again." } };
@@ -214,6 +214,11 @@ export const action = async ({ request }) => {
   if (intent === "web-gtm-check") {
     const existing = await db.storeConnection.findUnique({ where: { shop: session.shop } });
     if (!existing?.webGtmId) return { webGtmCheck: { error: "Save your web container ID first." } };
+    // Keeps the tracking host the embed loads gtm.js through current (stores
+    // saved before it existed, or reconnected to another tracking domain).
+    await setWebGtmMetafield(admin, existing.webGtmId, existing.trackingDomain).catch((error) => {
+      console.error(`[Tagioo] web-gtm metafield refresh failed for ${session.shop}: ${error.message}`);
+    });
     const [published, embed] = await Promise.all([
       checkWebGtmPublished(existing.webGtmId),
       checkWebGtmEmbed(admin, existing.webGtmId),

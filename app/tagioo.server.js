@@ -396,7 +396,20 @@ export const WEB_GTM_ID_PATTERN = /^GTM-[A-Z0-9]{4,12}$/;
 
 // Stores (or clears) the web GTM container ID on the app installation, where
 // the Tagioo web GTM theme app embed reads it (app.metafields.tagioo.web_gtm_id).
-export async function setWebGtmMetafield(admin, gtmId) {
+// Host of a Tagioo tracking domain ("https://track.shop.com" -> "track.shop.com").
+export function trackingHostOf(domain) {
+  try {
+    const url = new URL(String(domain || ""));
+    return url.protocol === "https:" ? url.hostname.toLowerCase() : "";
+  } catch {
+    return "";
+  }
+}
+
+// Stores the web GTM ID and the tracking host (the embed loads gtm.js through
+// https://<host>/tagioo-loader) on the app installation; "" removes both.
+export async function setWebGtmMetafield(admin, gtmId, trackingDomain = "") {
+  const host = trackingHostOf(trackingDomain);
   const installation = await admin.graphql(`#graphql
     query TagiooAppInstallation { currentAppInstallation { id } }
   `);
@@ -407,13 +420,18 @@ export async function setWebGtmMetafield(admin, gtmId) {
         mutation TagiooWebGtmSet($metafields: [MetafieldsSetInput!]!) {
           metafieldsSet(metafields: $metafields) { userErrors { field message } }
         }`, {
-        variables: { metafields: [{ ownerId, namespace: "tagioo", key: "web_gtm_id", type: "single_line_text_field", value: gtmId }] },
+        variables: {
+          metafields: [
+            { ownerId, namespace: "tagioo", key: "web_gtm_id", type: "single_line_text_field", value: gtmId },
+            ...(host ? [{ ownerId, namespace: "tagioo", key: "tracking_host", type: "single_line_text_field", value: host }] : []),
+          ],
+        },
       })
     : await admin.graphql(`#graphql
         mutation TagiooWebGtmDelete($metafields: [MetafieldIdentifierInput!]!) {
           metafieldsDelete(metafields: $metafields) { userErrors { field message } }
         }`, {
-        variables: { metafields: [{ ownerId, namespace: "tagioo", key: "web_gtm_id" }] },
+        variables: { metafields: [{ ownerId, namespace: "tagioo", key: "web_gtm_id" }, { ownerId, namespace: "tagioo", key: "tracking_host" }] },
       });
   const json = await response.json();
   const result = gtmId ? json.data?.metafieldsSet : json.data?.metafieldsDelete;

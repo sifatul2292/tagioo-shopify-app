@@ -5,6 +5,7 @@
   with the Tagioo app pixel (checkout runs no theme code).
 {%- endcomment -%}
 {%- assign tagioo_gtm_id = app.metafields.tagioo.web_gtm_id.value | strip -%}
+{%- assign tagioo_loader_host = app.metafields.tagioo.tracking_host.value | strip -%}
 {%- if tagioo_gtm_id != blank -%}
   {%- assign tagioo_variant = product.selected_or_first_available_variant -%}
   <script>
@@ -16,6 +17,7 @@
     }
     window.tagiooShopify = {
       gtmId: {{ tagioo_gtm_id | json }},
+      loaderHost: {{ tagioo_loader_host | json }},
       currency: {{ cart.currency.iso_code | json }}
       {%- if request.page_type == 'product' and product -%},
       product: {

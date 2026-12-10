@@ -44,7 +44,7 @@ function harness({ connect, create, published = "published", embed = "on" } = {}
     releaseStoreInTagioo: async (input) => { calls.release.push(input); return { released: 1 }; },
     deleteWebPixel: async () => {},
     deleteQueuedOrdersForShop: async () => {},
-    setWebGtmMetafield: async (_admin, gtmId) => { calls.webGtm.push(gtmId); },
+    setWebGtmMetafield: async (_admin, gtmId, trackingDomain) => { calls.webGtm.push(gtmId); calls.webGtmHost = trackingDomain; },
     WEB_GTM_ID_PATTERN: /^GTM-[A-Z0-9]{4,12}$/,
     checkWebGtmPublished: async () => published,
     checkWebGtmEmbed: async () => embed,
@@ -197,4 +197,14 @@ test("check setup and template download need a connected store; tracking test er
   assert.equal(template.webTemplate.fileName, "tagioo-shopify-web-template.json");
   assert.equal(calls.webTemplate.tenantId, "review");
   assert.match((await run({ intent: "tracking-test" })).trackingTest.error, /could not be reached/);
+});
+
+test("web GTM metafields carry the store's tracking domain so the embed loads gtm.js first-party", async () => {
+  const { run, calls } = harness();
+  await run({ intent: "connect", tenantId: "review", containerId: "setup_a" });
+  await run({ intent: "web-gtm", gtmId: "GTM-ABC1234" });
+  assert.match(String(calls.webGtmHost), /^https:\/\//);
+  calls.webGtmHost = "";
+  await run({ intent: "web-gtm-check" });
+  assert.match(String(calls.webGtmHost), /^https:\/\//);
 });

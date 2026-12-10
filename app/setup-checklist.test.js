@@ -64,3 +64,14 @@ test("web container check: Google's 404 means not published; home page shows whe
   assert.equal(await checkWebGtmEmbed(admin, "GTM-ABC1234", page("<form>password</form>", "https://shop.example.com/password")), "password");
   assert.equal(await checkWebGtmEmbed({ graphql: async () => { throw new Error("down"); } }, "GTM-ABC1234", page("")), "unknown");
 });
+
+test("tracking host for the embed loader is the https host of the tracking domain", () => {
+  const host = vm.runInContext(
+    serverSource.slice(serverSource.indexOf("export function trackingHostOf("), serverSource.indexOf("// Stores the web GTM ID")).replace("export function", "function") + ";trackingHostOf",
+    vm.createContext({ URL, String }),
+  );
+  assert.equal(host("https://Happy.Vaeyoo.com"), "happy.vaeyoo.com");
+  assert.equal(host("https://track.shop.com/"), "track.shop.com");
+  assert.equal(host("http://track.shop.com"), "");
+  assert.equal(host(""), "");
+});

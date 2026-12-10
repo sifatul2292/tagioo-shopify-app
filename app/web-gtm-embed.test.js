@@ -88,3 +88,13 @@ test("liquid block reads the app installation metafield and targets the head", (
   assert.match(liquid, /"target": "head"/);
   assert.match(liquid, /\| json/);
 });
+
+test("gtm.js loads through the Tagioo tracking domain and falls back to Google if that fails", () => {
+  const { appended } = storefront({ gtmId: "GTM-ABC1234", currency: "USD", loaderHost: "track.shop.example" });
+  assert.equal(appended[0].src, "https://track.shop.example/tagioo-loader/gtm.js?id=GTM-ABC1234");
+  appended[0].onerror();
+  assert.equal(appended[1].src, "https://www.googletagmanager.com/gtm.js?id=GTM-ABC1234");
+  assert.equal(appended[1].onerror, undefined);
+  const bad = storefront({ gtmId: "GTM-ABC1234", currency: "USD", loaderHost: "evil.example/x?" });
+  assert.equal(bad.appended[0].src, "https://www.googletagmanager.com/gtm.js?id=GTM-ABC1234");
+});

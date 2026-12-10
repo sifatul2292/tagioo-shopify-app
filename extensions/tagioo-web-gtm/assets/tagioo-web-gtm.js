@@ -143,6 +143,21 @@
     });
   }
 
+  // gtm.js comes through the store's Tagioo tracking domain when the app has
+  // saved it: Google's scripts then load first-party (ad blockers) and GA4
+  // sends its hits only to the server container. If that fails to load,
+  // Google's own URL is the fallback.
+  var loaderHost = String(cfg.loaderHost || "").toLowerCase();
+  if (!/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(loaderHost)) loaderHost = "";
+  function loadGtm(fallback) {
+    var script = document.createElement("script");
+    script.async = true;
+    script.src = (loaderHost && !fallback ? "https://" + loaderHost + "/tagioo-loader" : "https://www.googletagmanager.com")
+      + "/gtm.js?id=" + encodeURIComponent(gtmId);
+    if (loaderHost && !fallback) script.onerror = function () { loadGtm(true); };
+    (document.head || document.documentElement).appendChild(script);
+  }
+
   withConsentApi(function () {
     var consent = consentState();
     if (consent) gtag("consent", "default", consent);
@@ -152,10 +167,7 @@
     });
 
     dl.push({ "gtm.start": Date.now(), event: "gtm.js" });
-    var script = document.createElement("script");
-    script.async = true;
-    script.src = "https://www.googletagmanager.com/gtm.js?id=" + encodeURIComponent(gtmId);
-    (document.head || document.documentElement).appendChild(script);
+    loadGtm();
     push("page_view");
 
     if (cfg.product) {
