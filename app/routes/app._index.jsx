@@ -472,7 +472,7 @@ function webGtmSection({ shop, apiKey, savedId, check, showSteps, setShowSteps, 
           <fetcher.Form method="post">
             <input type="hidden" name="intent" value="web-gtm" />
             <s-stack direction="inline" gap="base" alignItems="end">
-              <s-text-field label="Web container ID" name="gtmId" placeholder="GTM-ABC1234" defaultValue={savedId} />
+              <s-text-field key={savedId || "empty"} label="Web container ID" name="gtmId" placeholder="GTM-ABC1234" defaultValue={savedId} />
               <s-button type="submit" variant="primary" {...(busy ? { loading: true } : {})}>Save</s-button>
             </s-stack>
           </fetcher.Form>
