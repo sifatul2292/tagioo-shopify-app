@@ -749,6 +749,13 @@ export default function Index() {
             <s-paragraph><s-text>Measurement ID: </s-text>{connection.measurementId}</s-paragraph>
             {setupComplete ? <s-paragraph><s-text color="subdued">{hostOf(connection.trackingDomain)} is live and its server container template has been downloaded. Verify incoming events after importing and publishing the template in GTM.</s-text></s-paragraph> : null}
             <s-paragraph><s-text>Last backend order: </s-text>{connection.lastOrderAt ? new Date(connection.lastOrderAt).toLocaleString() : "Waiting for the first paid order"}</s-paragraph>
+            {containerLive && !trackingPaused ? (
+              <>
+                <s-divider />
+                {trackingTestBlock(trackingTestFetcher)}
+                <s-divider />
+              </>
+            ) : null}
             <fetcher.Form method="post">
               <input type="hidden" name="intent" value="disconnect" />
               <s-button type="submit" tone="critical" variant="secondary" {...(busyIntent === "disconnect" ? { loading: true } : {})}>Disconnect</s-button>
@@ -945,12 +952,6 @@ export default function Index() {
                 </s-stack>
               </>
             )}
-            {containerLive ? (
-              <>
-                <s-divider />
-                {trackingTestBlock(trackingTestFetcher)}
-              </>
-            ) : null}
           </s-stack>
         </s-section>
       ) : null}
