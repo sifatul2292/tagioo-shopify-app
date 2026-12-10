@@ -6,6 +6,7 @@ import { boundary } from "@shopify/shopify-app-react-router/server";
 import { authenticate } from "../shopify.server";
 import db from "../db.server";
 import { retainPrivacyRoute } from "../privacy-routing.server";
+import { buildCheckoutPixel } from "../checkout-pixel";
 import { billingView, disconnectShopifyBilling, syncShopifyBilling } from "../billing.server";
 import {
   PLAN_PRICES_USD,
@@ -22,6 +23,7 @@ import {
   checkTagiooDns,
   checkWebGtmEmbed,
   checkWebGtmPublished,
+  fetchMetaPixelId,
   fetchWebTemplate,
   runTrackingTest,
   connectTagiooContainer,
@@ -235,6 +237,16 @@ export const action = async ({ request }) => {
     }
   }
 
+  if (intent === "checkout-pixel") {
+    const existing = await db.storeConnection.findUnique({ where: { shop: session.shop } });
+    try {
+      const result = await fetchMetaPixelId({ shop: session.shop, tenantId: existing?.tenantId || "" });
+      return { checkoutPixel: result.error ? { error: result.error } : { code: buildCheckoutPixel(result.metaPixelId) } };
+    } catch (error) {
+      return { checkoutPixel: { error: isNetworkError(error) ? "Tagioo could not be reached just now. Please try again." : error.message } };
+    }
+  }
+
   if (intent === "tracking-test") {
     const existing = await db.storeConnection.findUnique({ where: { shop: session.shop } });
     try {
@@ -405,7 +417,36 @@ function webGtmStates(savedId, check) {
   };
 }
 
-function webGtmSection({ shop, apiKey, savedId, check, showSteps, setShowSteps, fetcher, checkFetcher, templateFetcher }) {
+// Optional browser Meta Pixel on checkout: a Shopify custom pixel the
+// merchant pastes once (apps cannot install custom pixels).
+function checkoutPixelStep(shop, pixelFetcher, copyCode) {
+  const result = pixelFetcher.data?.checkoutPixel;
+  return (
+    <s-stack direction="block" gap="small-200">
+      <s-text type="strong">5. Optional: Meta Pixel on checkout</s-text>
+      <s-paragraph>
+        Shopify loads no web container on checkout, so checkout and purchase reach Meta from the server only. To add browser events too, paste this code once as a custom pixel: in <s-link href={`https://${shop}/admin/settings/customer_events`} target="_blank">Settings → Customer events</s-link>, click Add custom pixel, name it Tagioo checkout Meta Pixel, paste the code, click Save, then Connect. Its events use the same event IDs as the server events, so Meta counts each one once.
+      </s-paragraph>
+      {result?.error ? <s-banner tone="critical">{result.error}</s-banner> : null}
+      {result?.code ? (
+        <s-stack direction="block" gap="small-200">
+          <pre style={{ maxHeight: "220px", overflow: "auto", padding: "12px", background: "#f6f6f7", borderRadius: "8px", fontSize: "12px", whiteSpace: "pre-wrap", wordBreak: "break-word", margin: 0 }}>{result.code}</pre>
+          <s-stack direction="inline" gap="base">
+            <s-button variant="primary" onClick={() => copyCode(result.code)}>Copy code</s-button>
+          </s-stack>
+        </s-stack>
+      ) : (
+        <pixelFetcher.Form method="post">
+          <input type="hidden" name="intent" value="checkout-pixel" />
+          <s-button type="submit" {...(pixelFetcher.state !== "idle" ? { loading: true } : {})}>Get checkout pixel code</s-button>
+        </pixelFetcher.Form>
+      )}
+      <s-text tone="subdued">Don&apos;t also install Shopify&apos;s Facebook &amp; Instagram app pixel, or checkout events count twice.</s-text>
+    </s-stack>
+  );
+}
+
+function webGtmSection({ shop, apiKey, savedId, check, showSteps, setShowSteps, fetcher, checkFetcher, templateFetcher, pixelFetcher, copyCode }) {
   const b = (text) => <s-text type="strong" fontWeight="bold">{text}</s-text>;
   const busy = fetcher.state !== "idle";
   const checking = checkFetcher.state !== "idle" || (busy && fetcher.formData?.get("gtmId"));
@@ -434,6 +475,7 @@ function webGtmSection({ shop, apiKey, savedId, check, showSteps, setShowSteps, 
           <s-banner tone="success">
             Web GTM is working: {b(savedId)} loads on your store pages and sends page views, product views and add to cart to your Tagioo server container. Checkout and purchase come from the Tagioo app pixel.
           </s-banner>
+          {checkoutPixelStep(shop, pixelFetcher, copyCode)}
           <s-stack direction="inline" gap="base">
             {checkButton}
             <s-button variant="tertiary" onClick={() => setShowSteps(true)}>Show setup steps</s-button>
@@ -488,6 +530,8 @@ function webGtmSection({ shop, apiKey, savedId, check, showSteps, setShowSteps, 
             <s-link href={embedUrl} target="_blank">Open the theme editor with the Tagioo web GTM app embed</s-link>, make sure it is on, then click {b("Save")}. Until it is on, the app pixel keeps sending storefront events, so nothing is lost.
           </s-paragraph>
         ), states.embed[1])}
+        <s-divider />
+        {checkoutPixelStep(shop, pixelFetcher, copyCode)}
 
         <s-banner tone="warning">
           Remove any other GA4, Meta, Google Ads or TikTok tags from your theme and other apps (including Shopify&apos;s Facebook &amp; Instagram and Google &amp; YouTube apps), or those events count twice.
@@ -569,6 +613,7 @@ export default function Index() {
   const webCheckFetcher = useFetcher();
   const webTemplateFetcher = useFetcher();
   const trackingTestFetcher = useFetcher();
+  const checkoutPixelFetcher = useFetcher();
   const [showWebGtmSteps, setShowWebGtmSteps] = useState(false);
   const revalidator = useRevalidator();
   const shopify = useAppBridge();
@@ -971,6 +1016,12 @@ export default function Index() {
         fetcher: webGtmFetcher,
         checkFetcher: webCheckFetcher,
         templateFetcher: webTemplateFetcher,
+        pixelFetcher: checkoutPixelFetcher,
+        copyCode: (code) => {
+          navigator.clipboard?.writeText(code)
+            .then(() => shopify.toast.show("Checkout pixel code copied"))
+            .catch(() => shopify.toast.show("Select the code and copy it", { isError: true }));
+        },
       }) : null}
 
       <s-section slot="aside" heading="What Tagioo installs">

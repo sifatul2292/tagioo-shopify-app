@@ -226,6 +226,12 @@ export async function fetchWebTemplate({ shop, tenantId }) {
   return signedTagiooPost("/api/integrations/shopify/workspace", { shop, intent: "web-template", tenantId });
 }
 
+// The Meta Pixel ID of this store's Tagioo container, for the checkout pixel.
+export async function fetchMetaPixelId({ shop, tenantId }) {
+  requireAppLink();
+  return signedTagiooPost("/api/integrations/shopify/workspace", { shop, intent: "checkout-pixel", tenantId });
+}
+
 // Tagioo's tracking self-test for this store's container: published server
 // container, GA4 credentials and a Meta test event.
 export async function runTrackingTest({ shop, tenantId }) {

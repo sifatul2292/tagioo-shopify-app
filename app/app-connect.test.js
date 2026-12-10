@@ -50,6 +50,8 @@ function harness({ connect, create, published = "published", embed = "on" } = {}
     checkWebGtmEmbed: async () => embed,
     fetchWebTemplate: async (input) => { calls.webTemplate = input; return { fileName: "tagioo-shopify-web-template.json", template: { exportFormatVersion: 2 } }; },
     runTrackingTest: async () => { throw new Error("fetch failed"); },
+    fetchMetaPixelId: async () => ({ metaPixelId: "850687304175773" }),
+    buildCheckoutPixel: (id) => `const TAGIOO_META_PIXEL_ID = "${id}";`,
   });
   const action = vm.runInContext(`${actionSource}\n${saveSource}\n;action`, ctx);
   const run = (fields) => {
@@ -207,4 +209,11 @@ test("web GTM metafields carry the store's tracking domain so the embed loads gt
   calls.webGtmHost = "";
   await run({ intent: "web-gtm-check" });
   assert.match(String(calls.webGtmHost), /^https:\/\//);
+});
+
+test("checkout pixel code is built from the store's Meta Pixel ID", async () => {
+  const { run } = harness();
+  await run({ intent: "connect", tenantId: "review", containerId: "setup_a" });
+  const result = await run({ intent: "checkout-pixel" });
+  assert.match(result.checkoutPixel.code, /TAGIOO_META_PIXEL_ID = "850687304175773"/);
 });

@@ -8,7 +8,7 @@ const slice = (from, to) => source.slice(source.indexOf(from), source.indexOf(to
 const ctx = vm.createContext({});
 vm.runInContext(
   slice("const CHECK_TEXT = {", "function stepBadge(")
-    + slice("function webGtmStates(", "function webGtmSection(")
+    + slice("function webGtmStates(", "function checkoutPixelStep(")
     + slice("function trackingTestRows(", "function trackingTestBlock(")
     + ";globalThis.CHECK_TEXT = CHECK_TEXT;",
   ctx,
