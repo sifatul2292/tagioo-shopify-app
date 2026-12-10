@@ -29,13 +29,30 @@ const TAGIOO_META_PIXEL_ID = "${pixelId}";
 })(window, document);
 
 const tagiooOnCheckout = (href) => /\\/checkouts?\\/|\\/orders\\/|\\/thank[-_]you/i.test(String(href || ""));
-let tagiooStarted = false;
+let tagiooStarted = null;
+
+// The visitor id the Tagioo app pixel and web GTM embed send to the server as
+// external_id (tagioo_vid cookie, else Shopify's clientId), hashed the way the
+// server container hashes it, so browser and server events carry the same id.
+async function tagiooExternalId(event) {
+  let id = "";
+  try {
+    id = decodeURIComponent(String((await browser.cookie.get("tagioo_vid")) || ""));
+  } catch (error) { /* cookie unavailable */ }
+  id = String(id || (event && event.clientId) || "").trim().toLowerCase();
+  if (!id || !(self.crypto && self.crypto.subtle)) return "";
+  const digest = await self.crypto.subtle.digest("SHA-256", new TextEncoder().encode(id));
+  return Array.from(new Uint8Array(digest)).map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
 
 // Starts the pixel once, with the shopper details Meta uses for matching
 // (fbevents.js normalizes and hashes them before sending).
-function tagiooStart(checkout) {
-  if (tagiooStarted) return;
-  tagiooStarted = true;
+function tagiooStart(checkout, event) {
+  if (!tagiooStarted) tagiooStarted = tagiooExternalId(event).catch(() => "").then((externalId) => tagiooInit(checkout, externalId));
+  return tagiooStarted;
+}
+
+function tagiooInit(checkout, externalId) {
   const address = (checkout && (checkout.billingAddress || checkout.shippingAddress)) || {};
   const customer = (init && init.data && init.data.customer) || {};
   const user = {};
@@ -51,6 +68,7 @@ function tagiooStart(checkout) {
   add("st", address.provinceCode);
   add("zp", String(address.zip || "").replace(/[\\s-]/g, ""));
   add("country", address.countryCode);
+  if (externalId) user.external_id = externalId;
   window.fbq("init", TAGIOO_META_PIXEL_ID, user);
 }
 
@@ -67,22 +85,22 @@ function tagiooDetails(checkout) {
   };
 }
 
-function tagiooTrack(name, event, eventId, withDetails) {
+async function tagiooTrack(name, event, eventId, withDetails) {
   const checkout = event.data && event.data.checkout;
-  tagiooStart(checkout || (init && init.data && init.data.checkout));
+  await tagiooStart(checkout || (init && init.data && init.data.checkout), event);
   window.fbq("track", name, withDetails ? tagiooDetails(checkout) : {}, { eventID: String(eventId) });
 }
 
 analytics.subscribe("page_viewed", (event) => {
   const href = event.context && event.context.document && event.context.document.location && event.context.document.location.href;
-  if (tagiooOnCheckout(href)) tagiooTrack("PageView", event, event.id, false);
+  return tagiooOnCheckout(href) ? tagiooTrack("PageView", event, event.id, false) : undefined;
 });
 analytics.subscribe("checkout_started", (event) => tagiooTrack("InitiateCheckout", event, event.id, true));
 analytics.subscribe("payment_info_submitted", (event) => tagiooTrack("AddPaymentInfo", event, event.id, true));
 analytics.subscribe("checkout_completed", (event) => {
   const order = (event.data && event.data.checkout && event.data.checkout.order) || {};
   const orderId = String(order.id || order.name || event.id).replace(/^gid:\\/\\/shopify\\/Order\\//, "");
-  tagiooTrack("Purchase", event, orderId, true);
+  return tagiooTrack("Purchase", event, orderId, true);
 });
 `;
 }
