@@ -98,7 +98,8 @@ register(({ analytics, settings, init, browser }) => {
         await cookie.set(`tagioo_ttclid=${ttclid}${attributes}`);
       }
       const ttp = String((await cookie.get("_ttp")) || "");
-      return { fbp, fbc, googleClick, ttclid, ttp };
+      const visitor = String((await cookie.get("_shopify_y")) || "");
+      return { fbp, fbc, googleClick, ttclid, ttp, visitor };
     } catch {
       return {};
     }
@@ -124,7 +125,13 @@ register(({ analytics, settings, init, browser }) => {
     if (details.currency) params.set("cu", clean(details.currency));
     if (details.value !== undefined) params.set("epn.value", String(details.value));
     if (details.transactionId) params.set("ep.transaction_id", clean(details.transactionId));
-    const { fbp, fbc, googleClick, ttclid, ttp } = await clickIds();
+    const { fbp, fbc, googleClick, ttclid, ttp, visitor } = await clickIds();
+    // external_id for Meta/TikTok matching: Shopify's visitor id, the same one
+    // the Tagioo web GTM embed sends on storefront pages, so every event of a
+    // shopper carries one id. The server container hashes it. Checkout hits
+    // carry no cookies from the tracking domain, so without this they had none.
+    const externalId = clean(visitor || event.clientId || "");
+    if (externalId) params.set("ep.user_data.external_id", externalId);
     if (fbp) params.set("ep.fbp", clean(fbp));
     if (fbc) params.set("ep.fbc", clean(fbc));
     if (ttclid) params.set("ep.ttclid", clean(ttclid));

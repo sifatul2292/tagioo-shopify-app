@@ -175,7 +175,7 @@ test("logged-in customer is hashed on storefront events; no Web Crypto means no 
 
   const noCrypto = runPixelWithBrowser({ customer: { email: "a@b.co" }, crypto: null });
   await noCrypto.handlers.get("page_viewed")({ id: "e1", clientId: "v" });
-  assert.ok(![...noCrypto.requests[0].keys()].some(key => key.startsWith("ep.user_data.")));
+  assert.ok(![...noCrypto.requests[0].keys()].some(key => key.startsWith("ep.user_data.") && key !== "ep.user_data.external_id"));
   assert.ok(!noCrypto.requests[0].toString().includes("a%40b.co"));
 });
 
@@ -233,4 +233,13 @@ test("without the embed cookie the pixel sends storefront events as before", asy
   await handlers.get("page_viewed")({ id: "e1", clientId: "v" });
   await handlers.get("product_viewed")({ id: "e2", clientId: "v", data: { productVariant: { id: "1", price: { amount: 5 } } } });
   assert.deepEqual(requests.map(params => params.get("en")), ["page_view", "view_item"]);
+});
+
+test("every hit carries Shopify's visitor id as external_id (cookie first, then clientId)", async () => {
+  const withCookie = runPixelWithBrowser({ href: "https://shop.example.com/checkouts/cn/1", cookies: { _shopify_y: "abc-123" } });
+  await withCookie.handlers.get("checkout_started")({ id: "e1", clientId: "other", data: { checkout: { totalPrice: { amount: 5 } } } });
+  assert.equal(withCookie.requests[0].get("ep.user_data.external_id"), "abc-123");
+  const noCookie = runPixelWithBrowser();
+  await noCookie.handlers.get("page_viewed")({ id: "e2", clientId: "client-9" });
+  assert.equal(noCookie.requests[0].get("ep.user_data.external_id"), "client-9");
 });

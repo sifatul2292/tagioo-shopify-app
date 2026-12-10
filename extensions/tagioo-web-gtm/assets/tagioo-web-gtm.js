@@ -26,10 +26,42 @@
     if (window.crypto && window.crypto.randomUUID) return window.crypto.randomUUID();
     return "tagioo-" + Date.now() + "-" + Math.random().toString(36).slice(2, 10);
   }
+  function readCookie(name) {
+    try {
+      var match = document.cookie.match(new RegExp("(?:^|; )" + name + "=([^;]*)"));
+      return match ? decodeURIComponent(match[1]) : "";
+    } catch (error) {
+      return "";
+    }
+  }
+  // Who the shopper is, for Meta/TikTok matching (the server container hashes
+  // every field before it leaves). external_id is Shopify's visitor id, the same
+  // one the Tagioo app pixel sends on checkout, so storefront and checkout
+  // events share one id. A logged-in customer adds their own details, like
+  // Stape's dataLayer does. Personal details only with marketing consent (or
+  // when the store collects no consent).
+  function userData() {
+    var data = {};
+    var visitor = readCookie("_shopify_y");
+    if (visitor) data.external_id = visitor;
+    var consent = consentState();
+    var customer = cfg.customer;
+    if (customer && (!consent || consent.ad_user_data === "granted")) {
+      if (customer.email) data.email_address = String(customer.email);
+      if (customer.phone) data.phone_number = String(customer.phone);
+      if (customer.firstName) data.first_name = String(customer.firstName);
+      if (customer.lastName) data.last_name = String(customer.lastName);
+      if (customer.city) data.city = String(customer.city);
+      if (customer.region) data.region = String(customer.region);
+      if (customer.zip) data.postal_code = String(customer.zip);
+      if (customer.country) data.country = String(customer.country);
+    }
+    return data;
+  }
   // Same shape as the Tagioo Shopify custom pixel, which the Shopify web
   // container template is built for (page_view custom event, page fields).
   function push(event, ecommerce) {
-    var row = { event: event, event_id: eventId(), page_location: String(window.location.href || ""), page_title: String(document.title || "") };
+    var row = { event: event, event_id: eventId(), page_location: String(window.location.href || ""), page_title: String(document.title || ""), user_data: userData() };
     if (ecommerce) {
       dl.push({ ecommerce: null });
       row.ecommerce = ecommerce;
@@ -87,6 +119,56 @@
   function isCartAdd(url) {
     try { return CART_ADD.test(new URL(String(url), window.location.href).pathname + "?"); } catch (error) { return false; }
   }
+  // Cart quantity changes (/cart/change, /cart/update) answer with the whole
+  // cart; comparing it with the cart this page started with finds removed lines.
+  var CART_CHANGE = /\/cart\/(change|update)(\.js)?(\?|$)/;
+  function isCartChange(url) {
+    try { return CART_CHANGE.test(new URL(String(url), window.location.href).pathname + "?"); } catch (error) { return false; }
+  }
+  function lineItem(line, quantity) {
+    return {
+      item_id: String(line.id),
+      item_name: String(line.title || ""),
+      item_variant: String(line.variantId || ""),
+      item_brand: String(line.brand || ""),
+      item_category: String(line.category || ""),
+      price: num(line.price),
+      quantity: quantity,
+    };
+  }
+  var cartSnapshot = {};
+  (cfg.cart || []).forEach(function (line) { if (line && line.variantId) cartSnapshot[String(line.variantId)] = line; });
+  function afterCartChange(body) {
+    if (!body || !body.items) return;
+    var next = {};
+    body.items.forEach(function (row) {
+      next[String(row.variant_id)] = {
+        id: row.product_id, variantId: row.variant_id, title: row.product_title || row.title,
+        price: num(row.final_price != null ? row.final_price : row.price) / 100,
+        quantity: num(row.quantity), brand: row.vendor, category: row.product_type,
+      };
+    });
+    var removed = [];
+    Object.keys(cartSnapshot).forEach(function (variant) {
+      var before = cartSnapshot[variant];
+      var drop = num(before.quantity) - (next[variant] ? num(next[variant].quantity) : 0);
+      if (drop > 0) removed.push(lineItem(before, drop));
+    });
+    cartSnapshot = next;
+    if (!removed.length) return;
+    var value = 0;
+    for (var i = 0; i < removed.length; i++) value += removed[i].price * removed[i].quantity;
+    push("remove_from_cart", { currency: currency, value: Math.round(value * 100) / 100, items: removed });
+  }
+  function afterCartAdd(items) {
+    items.forEach(function (item) {
+      var key = String(item.item_variant || "");
+      if (!key) return;
+      var line = cartSnapshot[key] || { id: item.item_id, variantId: item.item_variant, title: item.item_name, price: item.price, quantity: 0, brand: item.item_brand, category: item.item_category };
+      line.quantity = num(line.quantity) + item.quantity;
+      cartSnapshot[key] = line;
+    });
+  }
 
   function watchCart() {
     if (typeof window.fetch === "function") {
@@ -94,10 +176,16 @@
       window.fetch = function (input) {
         var url = input && typeof input === "object" && "url" in input ? input.url : input;
         var result = originalFetch.apply(this, arguments);
-        if (isCartAdd(url)) {
+        var adding = isCartAdd(url);
+        if (adding || isCartChange(url)) {
           result.then(function (response) {
             if (!response || !response.ok) return;
-            response.clone().json().then(function (body) { pushAddToCart(cartItems(body)); }, function () {});
+            response.clone().json().then(function (body) {
+              if (!adding) return afterCartChange(body);
+              var items = cartItems(body);
+              pushAddToCart(items);
+              afterCartAdd(items);
+            }, function () {});
           }, function () {});
         }
         return result;
@@ -108,14 +196,21 @@
       var send = window.XMLHttpRequest.prototype.send;
       window.XMLHttpRequest.prototype.open = function (method, url) {
         this.tagiooCartAdd = isCartAdd(url);
+        this.tagiooCartChange = isCartChange(url);
         return open.apply(this, arguments);
       };
       window.XMLHttpRequest.prototype.send = function () {
         var xhr = this;
-        if (xhr.tagiooCartAdd) {
+        if (xhr.tagiooCartAdd || xhr.tagiooCartChange) {
           xhr.addEventListener("load", function () {
             if (xhr.status < 200 || xhr.status >= 300) return;
-            try { pushAddToCart(cartItems(JSON.parse(xhr.responseText))); } catch (error) { /* not JSON */ }
+            try {
+              var body = JSON.parse(xhr.responseText);
+              if (xhr.tagiooCartChange) return afterCartChange(body);
+              var items = cartItems(body);
+              pushAddToCart(items);
+              afterCartAdd(items);
+            } catch (error) { /* not JSON */ }
           });
         }
         return send.apply(this, arguments);
@@ -169,6 +264,29 @@
     dl.push({ "gtm.start": Date.now(), event: "gtm.js" });
     loadGtm();
     push("page_view");
+
+    if (cfg.list && cfg.list.items && cfg.list.items.length) {
+      push("view_item_list", {
+        currency: currency,
+        item_list_id: String(cfg.list.id || ""),
+        item_list_name: String(cfg.list.name || ""),
+        items: cfg.list.items.map(function (item, index) {
+          var row = lineItem(item, 1);
+          row.index = index;
+          row.item_list_name = String(cfg.list.name || "");
+          return row;
+        }),
+      });
+    }
+    if (cfg.pageType === "search" && cfg.searchTerm) push("search", { search_term: String(cfg.searchTerm) });
+    if (cfg.pageType === "cart" && cfg.cart && cfg.cart.length) {
+      var cartValue = 0;
+      var cartLines = cfg.cart.map(function (line) {
+        cartValue += num(line.price) * num(line.quantity);
+        return lineItem(line, num(line.quantity) || 1);
+      });
+      push("view_cart", { currency: currency, value: Math.round(cartValue * 100) / 100, items: cartLines });
+    }
 
     if (cfg.product) {
       var product = cfg.product;

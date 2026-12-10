@@ -19,7 +19,10 @@ function storefront(cfg, { privacy } = {}) {
     addEventListener: (name, handler) => { listeners[name] = handler; },
     fetch: async (url) => {
       fetchCalls.push(url);
-      return { ok: true, clone: () => ({ json: async () => ({ product_id: 77, variant_id: 88, product_title: "Mug", final_price: 1250, quantity: 2, vendor: "V" }) }) };
+      const body = /change|update/.test(String(url))
+        ? { items: [{ product_id: 77, variant_id: 88, product_title: "Mug", final_price: 1250, quantity: 1, vendor: "V" }] }
+        : { product_id: 77, variant_id: 88, product_title: "Mug", final_price: 1250, quantity: 2, vendor: "V" };
+      return { ok: true, clone: () => ({ json: async () => body }) };
     },
   };
   const document = {
@@ -27,6 +30,7 @@ function storefront(cfg, { privacy } = {}) {
     createElement: () => ({}),
     addEventListener: () => {},
     title: "Mug - Shop",
+    get cookie() { return "_shopify_y=visitor-1; other=x"; },
     set cookie(value) { cookies.push(value); },
   };
   vm.runInNewContext(source, { window, document, URL, Date, Math, Number, String, isFinite, setTimeout });
@@ -97,4 +101,48 @@ test("gtm.js loads through the Tagioo tracking domain and falls back to Google i
   assert.equal(appended[1].onerror, undefined);
   const bad = storefront({ gtmId: "GTM-ABC1234", currency: "USD", loaderHost: "evil.example/x?" });
   assert.equal(bad.appended[0].src, "https://www.googletagmanager.com/gtm.js?id=GTM-ABC1234");
+});
+
+test("every push carries Shopify's visitor id; a logged-in customer adds their details only with consent", () => {
+  const customer = { email: "a@b.co", phone: "+15550100", firstName: "Ana", lastName: "Lee", city: "NYC", region: "NY", zip: "10001", country: "US" };
+  const { window } = storefront({ gtmId: "GTM-ABC1234", currency: "USD", customer });
+  const [page] = events(window);
+  assert.equal(page.user_data.external_id, "visitor-1");
+  assert.equal(page.user_data.email_address, "a@b.co");
+  assert.equal(page.user_data.postal_code, "10001");
+  const denied = storefront({ gtmId: "GTM-ABC1234", currency: "USD", customer }, {
+    privacy: { analyticsProcessingAllowed: () => true, marketingAllowed: () => false },
+  });
+  const [deniedPage] = events(denied.window);
+  assert.equal(JSON.stringify(deniedPage.user_data), JSON.stringify({ external_id: "visitor-1" }));
+});
+
+test("collection, search and cart pages push view_item_list, search and view_cart", () => {
+  const list = storefront({ gtmId: "GTM-ABC1234", currency: "USD", pageType: "collection", list: { id: 5, name: "Mugs", items: [{ id: 77, variantId: 88, title: "Mug", price: 12.5 }] } });
+  const viewList = events(list.window).find(row => row.event === "view_item_list");
+  assert.equal(viewList.ecommerce.item_list_name, "Mugs");
+  assert.equal(viewList.ecommerce.items[0].item_id, "77");
+  const search = storefront({ gtmId: "GTM-ABC1234", currency: "USD", pageType: "search", searchTerm: "mug" });
+  assert.equal(events(search.window).find(row => row.event === "search").ecommerce.search_term, "mug");
+  const cart = storefront({ gtmId: "GTM-ABC1234", currency: "USD", pageType: "cart", cart: [{ id: 77, variantId: 88, title: "Mug", price: 12.5, quantity: 2 }] });
+  const viewCart = events(cart.window).find(row => row.event === "view_cart");
+  assert.equal(viewCart.ecommerce.value, 25);
+  assert.equal(viewCart.ecommerce.items[0].quantity, 2);
+});
+
+test("lowering a cart quantity pushes remove_from_cart for the removed units", async () => {
+  const { window } = storefront({ gtmId: "GTM-ABC1234", currency: "USD", cart: [{ id: 77, variantId: 88, title: "Mug", price: 12.5, quantity: 3 }] });
+  await window.fetch("/cart/change.js", { method: "POST" });
+  await new Promise(resolve => setTimeout(resolve, 0));
+  const removed = events(window).find(row => row.event === "remove_from_cart");
+  assert.equal(removed.ecommerce.items[0].item_id, "77");
+  assert.equal(removed.ecommerce.items[0].quantity, 2);
+  assert.equal(removed.ecommerce.value, 25);
+});
+
+test("liquid exposes the logged-in customer, cart, collection and search term", () => {
+  assert.match(liquid, /customer\.email/);
+  assert.match(liquid, /cart\.items/);
+  assert.match(liquid, /collection\.products limit: 20/);
+  assert.match(liquid, /search\.terms/);
 });

@@ -18,7 +18,41 @@
     window.tagiooShopify = {
       gtmId: {{ tagioo_gtm_id | json }},
       loaderHost: {{ tagioo_loader_host | json }},
-      currency: {{ cart.currency.iso_code | json }}
+      currency: {{ cart.currency.iso_code | json }},
+      pageType: {{ request.page_type | json }},
+      cart: [
+        {%- for line in cart.items -%}
+          { id: {{ line.product_id | json }}, variantId: {{ line.variant_id | json }}, title: {{ line.product.title | json }}, price: {{ line.final_price | divided_by: 100.0 | json }}, quantity: {{ line.quantity | json }}, brand: {{ line.vendor | json }}, category: {{ line.product.type | json }} }{% unless forloop.last %},{% endunless %}
+        {%- endfor -%}
+      ]
+      {%- if customer -%},
+      {%- assign tagioo_address = customer.default_address -%}
+      customer: {
+        id: {{ customer.id | json }},
+        email: {{ customer.email | json }},
+        phone: {{ customer.phone | default: tagioo_address.phone | json }},
+        firstName: {{ customer.first_name | json }},
+        lastName: {{ customer.last_name | json }},
+        city: {{ tagioo_address.city | json }},
+        region: {{ tagioo_address.province_code | json }},
+        zip: {{ tagioo_address.zip | json }},
+        country: {{ tagioo_address.country_code | json }}
+      }
+      {%- endif -%}
+      {%- if request.page_type == 'collection' and collection -%},
+      list: {
+        id: {{ collection.id | json }},
+        name: {{ collection.title | json }},
+        items: [
+          {%- for item in collection.products limit: 20 -%}
+            { id: {{ item.id | json }}, variantId: {{ item.selected_or_first_available_variant.id | json }}, title: {{ item.title | json }}, price: {{ item.price | divided_by: 100.0 | json }}, brand: {{ item.vendor | json }}, category: {{ item.type | json }} }{% unless forloop.last %},{% endunless %}
+          {%- endfor -%}
+        ]
+      }
+      {%- endif -%}
+      {%- if request.page_type == 'search' -%},
+      searchTerm: {{ search.terms | json }}
+      {%- endif -%}
       {%- if request.page_type == 'product' and product -%},
       product: {
         id: {{ product.id | json }},
