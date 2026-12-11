@@ -102,9 +102,10 @@ function runPixelWithBrowser({ href = "https://shop.example.com/", cookies = {},
   const requests = [];
   const jar = { ...cookies };
   const writes = [];
+  const fetchOptions = [];
   vm.runInNewContext(source, {
     URLSearchParams, URL, TextEncoder, crypto,
-    fetch: async url => { requests.push(new URL(url).searchParams); },
+    fetch: async (url, options) => { requests.push(new URL(url).searchParams); fetchOptions.push(options); },
     register: callback => callback({
       analytics: { subscribe: (name, handler) => handlers.set(name, handler) },
       settings: { trackingDomain: "https://track.example.com", measurementId: "G-TEST" },
@@ -117,7 +118,7 @@ function runPixelWithBrowser({ href = "https://shop.example.com/", cookies = {},
       },
     }),
   });
-  return { handlers, requests, jar, writes };
+  return { handlers, requests, jar, writes, fetchOptions };
 }
 
 const sha = value => createHash("sha256").update(value).digest("hex");
@@ -244,4 +245,51 @@ test("every hit carries the visitor id shared with the embed (tagioo_vid) as ext
   await fresh.handlers.get("page_viewed")({ id: "e2", clientId: "client-9" });
   assert.equal(fresh.requests[0].get("ep.user_data.external_id"), "client-9");
   assert.equal(fresh.jar.tagioo_vid, "client-9");
+});
+
+test("checkout hits reuse the storefront's GA4 client, session and FPID cookie", async () => {
+  const shared = runPixelWithBrowser({
+    href: "https://shop.example.com/checkouts/cn/1",
+    cookies: { _ga: "GA1.1.1325984243.1796925318", _ga_TEST: `GS2.1.s1797007887$o6$g1$t${Math.floor(Date.now() / 1000) - 60}$j60$l0$h0` },
+  });
+  await shared.handlers.get("checkout_completed")({ id: "e1", clientId: "shopify-client", data: { checkout: { order: { id: "9" }, totalPrice: { amount: 5 } } } });
+  const params = shared.requests[0];
+  assert.equal(params.get("cid"), "1325984243.1796925318");
+  assert.equal(params.get("sid"), "1797007887");
+  assert.equal(params.get("sct"), "6");
+  assert.equal(params.get("seg"), "1");
+  assert.equal(shared.fetchOptions[0].credentials, "include");
+
+  const older = runPixelWithBrowser({ cookies: { _ga: "GA1.2.111.222", _ga_TEST: `GS1.1.1700000000.3.1.${Math.floor(Date.now() / 1000) - 120}.0.0.0` } });
+  await older.handlers.get("page_viewed")({ id: "e2", clientId: "v" });
+  assert.equal(older.requests[0].get("cid"), "111.222");
+  assert.equal(older.requests[0].get("sid"), "1700000000");
+  assert.equal(older.requests[0].get("sct"), "3");
+
+  const expired = runPixelWithBrowser({ cookies: { _ga: "GA1.1.5.6", _ga_TEST: "GS2.1.s1700000000$o2$g1$t1700000100$j0$l0$h0" } });
+  await expired.handlers.get("page_viewed")({ id: "e4", clientId: "v" });
+  assert.equal(expired.requests[0].get("cid"), "5.6");
+  assert.equal(expired.requests[0].get("sid"), null);
+
+  const none = runPixelWithBrowser();
+  await none.handlers.get("page_viewed")({ id: "e3", clientId: "shopify-client" });
+  assert.equal(none.requests[0].get("cid"), "shopify-client");
+  assert.equal(none.requests[0].get("sid"), null);
+  assert.equal(none.fetchOptions[0].credentials, "include");
+});
+
+test("a fetch that rejects credentials still sends the hit once without them", async () => {
+  const handlers = new Map();
+  const calls = [];
+  vm.runInNewContext(source, {
+    URLSearchParams,
+    fetch: async (url, options) => { calls.push(options.credentials || "none"); if (options.credentials) throw new TypeError("credentials not allowed"); },
+    register: callback => callback({
+      analytics: { subscribe: (name, handler) => handlers.set(name, handler) },
+      settings: { trackingDomain: "https://track.example.com", measurementId: "G-TEST" },
+      init: {},
+    }),
+  });
+  await handlers.get("page_viewed")({ id: "e1", clientId: "v" });
+  assert.deepEqual(calls, ["include", "none"]);
 });

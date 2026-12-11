@@ -50,6 +50,37 @@ function withClickId(location, stored) {
   return hash ? `${joined}#${hash}` : joined;
 }
 
+// GA4's own first-party cookies, set on the store's domain by the Google tag
+// of the web GTM embed: _ga holds the client id ("GA1.1.<id>"), _ga_<stream>
+// the current session ("GS2.1.s<id>$o<count>$..." or the older
+// "GS1.1.<id>.<count>...."). Checkout hits reuse them, so GA4 keeps the
+// purchase in the shopper's own session (and its ad source).
+function gaClientId(cookie) {
+  const parts = String(cookie || "").split(".");
+  return /^GA\d$/.test(parts[0]) && parts.length >= 4 ? parts.slice(2).join(".") : "";
+}
+
+// A session older than GA4's 30-minute timeout is over, so it is not reused.
+function gaSession(cookie, now = Date.now()) {
+  const text = String(cookie || "");
+  let sid = "";
+  let sct = "";
+  let last = "";
+  if (text.startsWith("GS2.")) {
+    const fields = text.split(".").slice(2).join(".");
+    sid = (fields.match(/(?:^|\$)s(\d+)/) || [])[1] || "";
+    sct = (fields.match(/\$o(\d+)/) || [])[1] || "";
+    last = (fields.match(/\$t(\d+)/) || [])[1] || "";
+  } else if (text.startsWith("GS1.")) {
+    const parts = text.split(".");
+    sid = /^\d+$/.test(parts[2] || "") ? parts[2] : "";
+    sct = /^\d+$/.test(parts[3] || "") ? parts[3] : "";
+    last = /^\d+$/.test(parts[5] || "") ? parts[5] : "";
+  }
+  if (!sid || (last && now / 1000 - Number(last) > 30 * 60)) return { sid: "", sct: "" };
+  return { sid, sct };
+}
+
 register(({ analytics, settings, init, browser }) => {
   const domain = String(settings.trackingDomain || "").replace(/\/$/, "");
   const measurementId = String(settings.measurementId || "");
@@ -104,7 +135,9 @@ register(({ analytics, settings, init, browser }) => {
       const storedVisitor = Boolean(visitor);
       try { visitor = decodeURIComponent(visitor); } catch { /* keep as is */ }
       if (!visitor) visitor = String((await cookie.get("_shopify_y")) || "");
-      return { fbp, fbc, googleClick, ttclid, ttp, visitor, storedVisitor };
+      const gaClient = gaClientId(await cookie.get("_ga"));
+      const { sid, sct } = gaSession(await cookie.get(`_ga_${measurementId.replace(/^G-/, "")}`));
+      return { fbp, fbc, googleClick, ttclid, ttp, visitor, storedVisitor, gaClient, sid, sct };
     } catch {
       return {};
     }
@@ -131,7 +164,14 @@ register(({ analytics, settings, init, browser }) => {
     if (details.value !== undefined) params.set("epn.value", String(details.value));
     if (details.transactionId) params.set("ep.transaction_id", clean(details.transactionId));
     const ids = await clickIds();
-    const { fbp, fbc, googleClick, ttclid, ttp, visitor } = ids;
+    const { fbp, fbc, googleClick, ttclid, ttp, visitor, gaClient, sid, sct } = ids;
+    // Same GA4 client and session as the storefront's Google tag, when it ran.
+    if (gaClient) params.set("cid", clean(gaClient));
+    if (sid) {
+      params.set("sid", clean(sid));
+      if (sct) params.set("sct", clean(sct));
+      params.set("seg", "1");
+    }
     // external_id for Meta/TikTok matching: the visitor id shared with the
     // Tagioo web GTM embed (tagioo_vid), so every event of a shopper carries one id. The server container hashes it. Checkout hits
     // carry no cookies from the tracking domain, so without this they had none.
@@ -166,13 +206,23 @@ register(({ analytics, settings, init, browser }) => {
     // literally ("Thank+you+for+your+order" in GA4). gtag itself sends %20, and a
     // real "+" is already escaped as %2B, so every "+" left here is a space.
     const query = params.toString().replace(/\+/g, "%20");
-    await fetch(`${domain}/g/collect?${query}`, {
+    const request = {
       method: "POST",
       mode: "no-cors",
       headers: { "content-type": "text/plain;charset=UTF-8" },
       body: "",
       keepalive: true,
-    });
+    };
+    // The pixel runs on the store's own domain, so the tracking domain is the
+    // same site: credentials send the server container's first-party FPID
+    // cookie (GA4 client id) the storefront hits already carry, and keep the
+    // one it sets. Without it, checkout hits became a separate GA4 user. A
+    // sandbox that refuses the option still gets the hit the old way.
+    try {
+      await fetch(`${domain}/g/collect?${query}`, { ...request, credentials: "include" });
+    } catch {
+      await fetch(`${domain}/g/collect?${query}`, request);
+    }
   };
 
   // Cart lines (product_added_to_cart) carry the product under `merchandise`;
