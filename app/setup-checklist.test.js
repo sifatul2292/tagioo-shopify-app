@@ -16,6 +16,11 @@ vm.runInContext(
 
 test("web GTM checklist folds away only when the container is published and the embed is on", () => {
   assert.equal(ctx.webGtmStates("GTM-ABC1234", { published: "published", embed: "on" }).allDone, true);
+  assert.equal(ctx.webGtmStates("GTM-ABC1234", { published: "published", embed: "on", ga4History: "off" }).allDone, true);
+  const historyOn = ctx.webGtmStates("GTM-ABC1234", { published: "published", embed: "on", ga4History: "on" });
+  assert.equal(historyOn.allDone, false);
+  assert.equal(historyOn.ga4History[0], "warn");
+  assert.equal(ctx.webGtmStates("GTM-ABC1234", { published: "published", embed: "on", ga4History: "unknown" }).allDone, true);
   const notPublished = ctx.webGtmStates("GTM-ABC1234", { published: "not_published", embed: "on" });
   assert.equal(notPublished.allDone, false);
   assert.equal(notPublished.published[0], "warn");
@@ -47,7 +52,7 @@ const serverCtx = vm.createContext({ AbortSignal, URL, encodeURIComponent, fetch
 vm.runInContext(
   (serverSource.slice(serverSource.indexOf("export async function checkWebGtmPublished("), serverSource.indexOf("export async function sendOrderToTagioo(")))
     .replace(/export async function/g, "async function")
-    + ";globalThis.checks = { checkWebGtmPublished, checkWebGtmEmbed };",
+    + ";globalThis.checks = { checkWebGtmPublished, checkWebGtmEmbed, checkGa4HistoryPageViews };",
   serverCtx,
 );
 
@@ -74,4 +79,18 @@ test("tracking host for the embed loader is the https host of the tracking domai
   assert.equal(host("https://track.shop.com/"), "track.shop.com");
   assert.equal(host("http://track.shop.com"), "");
   assert.equal(host(""), "");
+});
+
+test("GA4 history page view check reads the stream's public Google tag", async () => {
+  const { checkGa4HistoryPageViews } = serverCtx.checks;
+  const tag = (body) => async (url) => {
+    assert.match(url, /gtag\/js\?id=G-ABC123/);
+    return { ok: true, status: 200, text: async () => body };
+  };
+  assert.equal(await checkGa4HistoryPageViews("G-ABC123", tag('{"function":"__ccd_em_page_view","priority":7,"vtp_historyEvents":true,"vtp_includeParams":true}')), "on");
+  assert.equal(await checkGa4HistoryPageViews("g-abc123", tag('{"function":"__ccd_em_page_view","priority":7,"vtp_historyEvents":false}')), "off");
+  assert.equal(await checkGa4HistoryPageViews("G-ABC123", tag('{"function":"__ccd_em_scroll"}')), "off");
+  assert.equal(await checkGa4HistoryPageViews("G-ABC123", async () => ({ ok: false, status: 500 })), "unknown");
+  assert.equal(await checkGa4HistoryPageViews("G-ABC123", async () => { throw new Error("down"); }), "unknown");
+  assert.equal(await checkGa4HistoryPageViews("", tag("")), "unknown");
 });

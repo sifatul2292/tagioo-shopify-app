@@ -258,6 +258,23 @@ export async function checkWebGtmPublished(gtmId, fetchImpl = fetch) {
   }
 }
 
+// GA4's "Page changes based on browser history events" option shows up in the
+// stream's public Google tag (gtag/js) as the enhanced-measurement page view
+// rule with historyEvents true. Google refreshes that file within ~15 minutes
+// of a settings change.
+export async function checkGa4HistoryPageViews(measurementId, fetchImpl = fetch) {
+  const id = String(measurementId || "").trim().toUpperCase();
+  if (!/^G-[A-Z0-9]{4,20}$/.test(id)) return "unknown";
+  try {
+    const response = await fetchImpl(`https://www.googletagmanager.com/gtag/js?id=${encodeURIComponent(id)}`, { signal: AbortSignal.timeout(8_000) });
+    if (!response.ok) return "unknown";
+    const script = await response.text();
+    return /__ccd_em_page_view"[^{}]*"vtp_historyEvents":true/.test(script) ? "on" : "off";
+  } catch {
+    return "unknown";
+  }
+}
+
 // Whether the Tagioo web GTM app embed is on: the store's home page then
 // carries the embed script and the container ID. Needs no theme scope.
 export async function checkWebGtmEmbed(admin, gtmId, fetchImpl = fetch) {

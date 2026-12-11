@@ -22,6 +22,7 @@ import { deleteQueuedOrdersForShop } from "../order-delivery.server";
 import {
   checkTagiooDns,
   checkWebGtmEmbed,
+  checkGa4HistoryPageViews,
   checkWebGtmPublished,
   fetchMetaPixelId,
   startGtmPreview,
@@ -205,7 +206,11 @@ export const action = async ({ request }) => {
         webGtm: {
           gtmId: updated.webGtmId || "",
           message: `Saved ${gtmId}.`,
-          check: { published, embed: await checkWebGtmEmbed(admin, gtmId) },
+          check: {
+            published,
+            embed: await checkWebGtmEmbed(admin, gtmId),
+            ga4History: await checkGa4HistoryPageViews(existing.measurementId),
+          },
         },
       };
     } catch (error) {
@@ -222,11 +227,12 @@ export const action = async ({ request }) => {
     await setWebGtmMetafield(admin, existing.webGtmId, existing.trackingDomain).catch((error) => {
       console.error(`[Tagioo] web-gtm metafield refresh failed for ${session.shop}: ${error.message}`);
     });
-    const [published, embed] = await Promise.all([
+    const [published, embed, ga4History] = await Promise.all([
       checkWebGtmPublished(existing.webGtmId),
       checkWebGtmEmbed(admin, existing.webGtmId),
+      checkGa4HistoryPageViews(existing.measurementId),
     ]);
-    return { webGtmCheck: { published, embed } };
+    return { webGtmCheck: { published, embed, ga4History } };
   }
 
   if (intent === "web-template") {
@@ -397,6 +403,11 @@ const CHECK_TEXT = {
     password: ["unknown", "Your store is password-protected, so Tagioo can't look. Turn the app embed on and save the theme."],
     unknown: ["unknown", "Your store could not be reached to check. Try again in a minute."],
   },
+  ga4History: {
+    off: ["done", "Off. Each page view counts once."],
+    on: ["warn", "Still on, so variant changes count extra page views. Untick it and click Save. Google takes up to 15 minutes to apply it, then check again."],
+    unknown: ["unknown", "Google could not be reached to check. Try again in a minute."],
+  },
 };
 
 function stepBadge(state) {
@@ -422,10 +433,12 @@ function checklistStep(number, title, state, body, note) {
 function webGtmStates(savedId, check) {
   const published = savedId && check?.published ? CHECK_TEXT.published[check.published] || CHECK_TEXT.published.unknown : null;
   const embed = savedId && check?.embed ? CHECK_TEXT.embed[check.embed] || CHECK_TEXT.embed.unknown : null;
+  const ga4History = savedId && check?.ga4History ? CHECK_TEXT.ga4History[check.ga4History] || CHECK_TEXT.ga4History.unknown : null;
   return {
     published: published || [savedId ? "unknown" : "todo", ""],
     embed: embed || [savedId ? "unknown" : "todo", ""],
-    allDone: Boolean(savedId && check?.published === "published" && check?.embed === "on"),
+    ga4History: ga4History || [savedId ? "unknown" : "todo", ""],
+    allDone: Boolean(savedId && check?.published === "published" && check?.embed === "on" && check?.ga4History !== "on"),
   };
 }
 
@@ -453,7 +466,7 @@ function checkoutPixelStep(shop, pixelFetcher, copyCode) {
           <s-button type="submit" {...(pixelFetcher.state !== "idle" ? { loading: true } : {})}>Get checkout pixel code</s-button>
         </pixelFetcher.Form>
       )}
-      <s-text tone="subdued">Don&apos;t also install Shopify&apos;s Facebook &amp; Instagram app pixel, or checkout events count twice.</s-text>
+      <s-text tone="subdued">Don&apos;t also install Shopify&apos;s Facebook &amp; Instagram app pixel, or checkout events count twice. In Meta Events Manager, open your dataset → Settings → Conversions API, and if &quot;Conversions API with Meta&quot; shows Active, choose Actions → Disconnect: Tagioo already sends the server events, and that option makes Meta receive a second server copy of every browser event.</s-text>
     </s-stack>
   );
 }
@@ -462,15 +475,12 @@ function checkoutPixelStep(shop, pixelFetcher, copyCode) {
 // changes the URL without a reload (variant picker). Tagioo already sends the
 // real page views, so that option doubles them in GA4 and Meta. Apps cannot
 // change GA4 settings, so the merchant turns it off once.
-function ga4HistoryStep(b) {
-  return (
-    <s-stack direction="block" gap="small-200">
-      <s-text type="strong">5. Turn off one GA4 setting</s-text>
+function ga4HistoryStep(b, state) {
+  return checklistStep(5, "Turn off one GA4 setting", state[0], (
       <s-paragraph>
         In Google Analytics, open {b("Admin")} → {b("Data streams")} → your web stream → the gear next to {b("Enhanced measurement")} → {b("Page views")} → {b("Show advanced settings")}, untick {b("Page changes based on browser history events")}, then click {b("Save")}. Tagioo already sends every page view; with this on, picking a product variant counts extra page views in GA4 and Meta.
       </s-paragraph>
-    </s-stack>
-  );
+  ), state[1]);
 }
 
 function webGtmSection({ shop, apiKey, savedId, check, showSteps, setShowSteps, fetcher, checkFetcher, templateFetcher, pixelFetcher, copyCode }) {
@@ -502,7 +512,7 @@ function webGtmSection({ shop, apiKey, savedId, check, showSteps, setShowSteps, 
           <s-banner tone="success">
             Web GTM is working: {b(savedId)} loads on your store pages and sends page views, product views and add to cart to your Tagioo server container. Checkout and purchase come from the Tagioo app pixel.
           </s-banner>
-          {ga4HistoryStep(b)}
+          {ga4HistoryStep(b, states.ga4History)}
           {checkoutPixelStep(shop, pixelFetcher, copyCode)}
           <s-stack direction="inline" gap="base">
             {checkButton}
@@ -559,7 +569,7 @@ function webGtmSection({ shop, apiKey, savedId, check, showSteps, setShowSteps, 
           </s-paragraph>
         ), states.embed[1])}
         <s-divider />
-        {ga4HistoryStep(b)}
+        {ga4HistoryStep(b, states.ga4History)}
         <s-divider />
         {checkoutPixelStep(shop, pixelFetcher, copyCode)}
 
@@ -840,8 +850,8 @@ export default function Index() {
                   : "This store's paid plan ended. Choose a plan above to resume tracking."}
               </s-banner>
             ) : (
-              <s-banner tone="info" heading="Store connection saved — verify incoming events">
-                The app is configured to send storefront events and paid orders to the tracking domain below. Complete the setup steps, then place a test order and confirm it appears in Tagioo Event Logs.
+              <s-banner tone="info" heading="Tracking is on">
+                Storefront events and paid orders go to the tracking domain below. Use Run tracking test any time to check that everything works.
               </s-banner>
             )}
             {dashboardButton}
@@ -849,7 +859,6 @@ export default function Index() {
             <s-paragraph><s-text>Tagioo workspace: </s-text>{connection.tenantName || connection.tenantId}</s-paragraph>
             <s-paragraph><s-text>Tracking domain: </s-text>{connection.trackingDomain}</s-paragraph>
             <s-paragraph><s-text>Measurement ID: </s-text>{connection.measurementId}</s-paragraph>
-            {setupComplete ? <s-paragraph><s-text color="subdued">{hostOf(connection.trackingDomain)} is live and its server container template has been downloaded. Verify incoming events after importing and publishing the template in GTM.</s-text></s-paragraph> : null}
             <s-paragraph><s-text>Last backend order: </s-text>{connection.lastOrderAt ? new Date(connection.lastOrderAt).toLocaleString() : "Waiting for the first paid order"}</s-paragraph>
             {containerLive && !trackingPaused ? (
               <>
