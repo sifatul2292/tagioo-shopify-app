@@ -43,5 +43,22 @@ api_version = "2026-07"
 [auth]
 redirect_urls = [ "https://connect.tagioo.com/auth/callback" ]
 
+[network_access]
+# Origins the Tagioo web GTM app embed (and the Google/Meta/TikTok tags it
+# loads) contacts on the storefront. Each store's own Tagioo tracking host
+# (e.g. track.store.com) is per-merchant and cannot be listed here.
+allowed_sources = [
+  "https://www.googletagmanager.com",
+  "https://www.google-analytics.com",
+  "https://*.google-analytics.com",
+  "https://analytics.google.com",
+  "https://stats.g.doubleclick.net",
+  "https://googleads.g.doubleclick.net",
+  "https://www.google.com",
+  "https://connect.facebook.net",
+  "https://www.facebook.com",
+  "https://analytics.tiktok.com"
+]
+
 [build]
 automatically_update_urls_on_dev = true
