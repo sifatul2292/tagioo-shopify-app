@@ -435,7 +435,7 @@ function checkoutPixelStep(shop, pixelFetcher, copyCode) {
   const result = pixelFetcher.data?.checkoutPixel;
   return (
     <s-stack direction="block" gap="small-200">
-      <s-text type="strong">5. Optional: Meta Pixel on checkout</s-text>
+      <s-text type="strong">6. Optional: Meta Pixel on checkout</s-text>
       <s-paragraph>
         Shopify loads no web container on checkout, so checkout and purchase reach Meta from the server only. To add browser events too, paste this code once as a custom pixel: in <s-link href={`https://${shop}/admin/settings/customer_events`} target="_blank">Settings → Customer events</s-link>, click Add custom pixel, name it Tagioo checkout Meta Pixel, paste the code, click Save, then Connect. Its events use the same event IDs as the server events, so Meta counts each one once.
       </s-paragraph>
@@ -454,6 +454,21 @@ function checkoutPixelStep(shop, pixelFetcher, copyCode) {
         </pixelFetcher.Form>
       )}
       <s-text tone="subdued">Don&apos;t also install Shopify&apos;s Facebook &amp; Instagram app pixel, or checkout events count twice.</s-text>
+    </s-stack>
+  );
+}
+
+// GA4's enhanced measurement sends an extra page_view whenever the theme
+// changes the URL without a reload (variant picker). Tagioo already sends the
+// real page views, so that option doubles them in GA4 and Meta. Apps cannot
+// change GA4 settings, so the merchant turns it off once.
+function ga4HistoryStep(b) {
+  return (
+    <s-stack direction="block" gap="small-200">
+      <s-text type="strong">5. Turn off one GA4 setting</s-text>
+      <s-paragraph>
+        In Google Analytics, open {b("Admin")} → {b("Data streams")} → your web stream → the gear next to {b("Enhanced measurement")} → {b("Page views")} → {b("Show advanced settings")}, untick {b("Page changes based on browser history events")}, then click {b("Save")}. Tagioo already sends every page view; with this on, picking a product variant counts extra page views in GA4 and Meta.
+      </s-paragraph>
     </s-stack>
   );
 }
@@ -487,6 +502,7 @@ function webGtmSection({ shop, apiKey, savedId, check, showSteps, setShowSteps, 
           <s-banner tone="success">
             Web GTM is working: {b(savedId)} loads on your store pages and sends page views, product views and add to cart to your Tagioo server container. Checkout and purchase come from the Tagioo app pixel.
           </s-banner>
+          {ga4HistoryStep(b)}
           {checkoutPixelStep(shop, pixelFetcher, copyCode)}
           <s-stack direction="inline" gap="base">
             {checkButton}
@@ -542,6 +558,8 @@ function webGtmSection({ shop, apiKey, savedId, check, showSteps, setShowSteps, 
             <s-link href={embedUrl} target="_blank">Open the theme editor with the Tagioo web GTM app embed</s-link>, make sure it is on, then click {b("Save")}. Until it is on, the app pixel keeps sending storefront events, so nothing is lost.
           </s-paragraph>
         ), states.embed[1])}
+        <s-divider />
+        {ga4HistoryStep(b)}
         <s-divider />
         {checkoutPixelStep(shop, pixelFetcher, copyCode)}
 
