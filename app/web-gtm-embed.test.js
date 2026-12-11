@@ -78,6 +78,15 @@ test("consent follows Shopify's Customer Privacy API before GTM loads", () => {
   assert.ok(window.dataLayer.indexOf(consent) < window.dataLayer.findIndex(row => row && row.event === "gtm.js"));
 });
 
+test("before GTM loads, every Google tag hit is routed to the server container and its own page_view is off", () => {
+  const { window } = storefront({ gtmId: "GTM-ABC1234", currency: "USD", loaderHost: "track.shop.example" });
+  const set = window.dataLayer.find(row => row && row[0] === "set");
+  assert.deepEqual({ ...set[1] }, { send_page_view: false, server_container_url: "https://track.shop.example" });
+  assert.ok(window.dataLayer.indexOf(set) < window.dataLayer.findIndex(row => row && row.event === "gtm.js"));
+  const noHost = storefront({ gtmId: "GTM-ABC1234", currency: "USD", loaderHost: "evil.example/x?" });
+  assert.deepEqual({ ...noHost.window.dataLayer.find(row => row && row[0] === "set")[1] }, { send_page_view: false });
+});
+
 test("an invalid or missing ID loads nothing and leaves the pixel in charge", () => {
   for (const gtmId of ["", "G-ABC1234", "GTM-<script>"]) {
     const { appended, cookies, window } = storefront({ gtmId });

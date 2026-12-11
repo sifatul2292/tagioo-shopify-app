@@ -273,6 +273,17 @@
       if (update) gtag("consent", "update", update);
     });
 
+    // The Google tag ignores the server URL and send_page_view in the GTM
+    // config tag (Google drops "duplicate" config calls), so its own hits
+    // (an automatic page_view, scroll, form, user_engagement) went straight to
+    // google-analytics.com: a second page_view per page and a second GA4 user,
+    // because sGTM gives its hits a different client ID. Page-wide settings set
+    // before GTM loads are honored: every hit goes to the server container and
+    // only Tagioo's own page_view (event ID, user data) is sent.
+    var pageSettings = { send_page_view: false };
+    if (loaderHost) pageSettings.server_container_url = "https://" + loaderHost;
+    gtag("set", pageSettings);
+
     dl.push({ "gtm.start": Date.now(), event: "gtm.js" });
     loadGtm();
     push("page_view");
