@@ -160,6 +160,7 @@ test("purchase carries checkout customer fields hashed in Meta's normal form, ne
   const params = requests[0];
   assert.equal(params.get("ep.user_data.email_address"), sha("buyer@example.com"));
   assert.equal(params.get("ep.user_data.phone_number"), sha("15550100200"));
+  assert.equal(params.get("ep.user_data.phone_e164"), sha("+15550100200"), "TikTok's E.164 form");
   assert.equal(params.get("ep.user_data.first_name"), sha("ana"));
   assert.equal(params.get("ep.user_data.last_name"), sha("lee"));
   assert.equal(params.get("ep.user_data.city"), sha("newyork"));
@@ -292,4 +293,16 @@ test("a fetch that rejects credentials still sends the hit once without them", a
   });
   await handlers.get("page_viewed")({ id: "e1", clientId: "v" });
   assert.deepEqual(calls, ["include", "none"]);
+});
+
+test("phone_e164 turns a 00 prefix into + and is left out without a phone", async () => {
+  const withPhone = runPixelWithBrowser();
+  await withPhone.handlers.get("checkout_completed")({
+    id: "e1", clientId: "v",
+    data: { checkout: { order: { id: "56" }, totalPrice: { amount: "1" }, phone: "00880 1712-345678" } },
+  });
+  assert.equal(withPhone.requests[0].get("ep.user_data.phone_e164"), sha("+8801712345678"));
+  const without = runPixelWithBrowser();
+  await without.handlers.get("checkout_completed")({ id: "e2", clientId: "v", data: { checkout: { order: { id: "57" }, totalPrice: { amount: "1" }, email: "a@b.co" } } });
+  assert.equal(without.requests[0].get("ep.user_data.phone_e164"), null);
 });

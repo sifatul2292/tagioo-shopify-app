@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import db from "./db.server";
 import { privacyConnections } from "./privacy-routing.server";
-import { shopifyOrderId } from "./shopify-order-id";
+import { shopifyOrderId, shopifyOrderTtclid } from "./shopify-order-id";
 
 const baseUrl = String(process.env.TAGIOO_API_URL || "https://tagioo.com").replace(/\/$/, "");
 const requestTimeoutMs = 10_000;
@@ -327,6 +327,7 @@ export async function sendOrderToTagioo({ shop, order, topic }) {
     country: order.billing_address?.country_code || "",
     customer_ip: order.browser_ip || "",
     customer_user_agent: order.client_details?.user_agent || "",
+    ttclid: shopifyOrderTtclid(order),
     order_url: order.order_status_url || `https://${shop}`,
     items: (order.line_items || []).map((item) => ({
       item_id: String(item.product_id || item.variant_id || item.sku || ""),

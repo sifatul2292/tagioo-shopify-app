@@ -574,7 +574,7 @@ function webGtmSection({ shop, apiKey, savedId, check, showSteps, setShowSteps, 
         {checkoutPixelStep(shop, pixelFetcher, copyCode)}
 
         <s-banner tone="warning">
-          Remove any other GA4, Meta, Google Ads or TikTok tags from your theme and other apps (including Shopify&apos;s Facebook &amp; Instagram and Google &amp; YouTube apps), or those events count twice.
+          Remove any other GA4, Meta, Google Ads or TikTok tags from your theme and other apps (including Shopify&apos;s Facebook &amp; Instagram and Google &amp; YouTube apps, and TikTok&apos;s own Shopify app), or those events count twice.
         </s-banner>
         <s-stack direction="inline" gap="base">
           {checkButton}

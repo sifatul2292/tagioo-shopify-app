@@ -18,17 +18,29 @@ async function sha256(value) {
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
+// TikTok matches the phone hashed in E.164 form (+ and digits), Meta without
+// the +, so the hit carries both. A leading 00 becomes +.
+function phoneE164(value) {
+  const raw = String(value ?? "").trim();
+  let digits = raw.replace(/\D/g, "");
+  if (!raw.startsWith("+") && digits.startsWith("00")) digits = digits.slice(2);
+  return digits ? `+${digits}` : "";
+}
+
 // Fields normalized the way Meta matches them (lowercase; phone digits with
 // country code; city without spaces or punctuation; US zip 5 digits). Names
-// follow the GA4 user_data keys the Tagioo Meta CAPI tag reads.
+// follow the GA4 user_data keys the Tagioo Meta CAPI tag reads; phone_e164 is
+// for the Tagioo TikTok Events API tag.
 function customerFields(checkout, customer) {
   const address = checkout?.billingAddress || checkout?.shippingAddress || {};
   const country = lower(address.countryCode);
   let zip = lower(address.zip).replace(/[\s-]/g, "");
   if (country === "us") zip = zip.slice(0, 5);
+  const phone = checkout?.phone || address.phone || customer?.phone || "";
   return {
     email_address: lower(checkout?.email || customer?.email),
-    phone_number: String(checkout?.phone || address.phone || customer?.phone || "").replace(/\D/g, ""),
+    phone_number: String(phone).replace(/\D/g, ""),
+    phone_e164: phoneE164(phone),
     first_name: lower(address.firstName || customer?.firstName),
     last_name: lower(address.lastName || customer?.lastName),
     city: lower(address.city).replace(/[^\p{L}\p{N}]/gu, ""),
