@@ -53,7 +53,13 @@ export async function fetchTagiooWorkspace(shop) {
   if (!appSecretUsable) return { available: false, linked: false };
   try {
     const result = await signedTagiooPost("/api/integrations/shopify/workspace", { shop, intent: "status" }, 4_000);
-    return { available: true, linked: Boolean(result.linked), tenantId: result.tenantId || "", tenantName: result.tenantName || "" };
+    return {
+      available: true,
+      linked: Boolean(result.linked),
+      tenantId: result.tenantId || "",
+      tenantName: result.tenantName || "",
+      usage: result.usage || null,
+    };
   } catch (error) {
     console.error(`[Tagioo] workspace lookup failed for ${shop}: ${error.message}`);
     return { available: false, linked: false };

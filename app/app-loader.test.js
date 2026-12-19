@@ -15,7 +15,7 @@ test("app loader renders saved state without waiting for billing", async () => {
     billingView: () => ({ plan: "Free" }),
     tagiooAccountLinks: () => ({}),
     tagiooDashboardUrl: () => "",
-    fetchTagiooWorkspace: async () => { throw new Error("connected stores must not look up the workspace"); },
+    fetchTagiooWorkspace: () => new Promise(() => {}),
     syncShopifyBilling: () => { syncing = true; return new Promise(() => {}); },
   });
   const result = await Promise.race([
@@ -24,6 +24,8 @@ test("app loader renders saved state without waiting for billing", async () => {
   ]);
   assert.equal(result.connection, connection);
   assert.equal(syncing, true);
+  // Free-plan usage streams in later; the loader must not wait for it.
+  assert.equal(typeof result.usage?.then, "function");
 });
 
 test("plan approval return renders refreshed confirmed billing state", async () => {
@@ -37,7 +39,7 @@ test("plan approval return renders refreshed confirmed billing state", async () 
     billingView: value => ({ plan: value.billingPlan }),
     tagiooAccountLinks: () => ({}),
     tagiooDashboardUrl: () => "",
-    fetchTagiooWorkspace: async () => { throw new Error("connected stores must not look up the workspace"); },
+    fetchTagiooWorkspace: () => new Promise(() => {}),
     syncShopifyBilling: async (_, { force }) => {
       assert.equal(force, true);
       await Promise.resolve();
@@ -46,4 +48,5 @@ test("plan approval return renders refreshed confirmed billing state", async () 
   });
   const result = await loader({ request: { url: "https://app.example/app?plan_handle=starter" } });
   assert.equal(result.billing.plan, "Starter");
+  assert.equal(result.usage, null, "paid stores need no Free-limit lookup");
 });

@@ -76,7 +76,8 @@ register(({ analytics, settings, init }) => {
   analytics.subscribe("payment_info_submitted", (event) => send("add_payment_info", event, checkoutDetails(event)));
   analytics.subscribe("checkout_completed", (event) => {
     const details = checkoutDetails(event);
-    const orderId = String(event.data?.checkout?.order?.id || event.data?.checkout?.order?.name || event.id);
+    const orderId = String(event.data?.checkout?.order?.id || event.data?.checkout?.order?.name || event.id)
+      .replace(/^gid:\/\/shopify\/Order\//, "");
     return send("purchase", event, { ...details, eventId: orderId, transactionId: orderId });
   });
 });

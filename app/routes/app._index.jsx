@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import { useFetcher, useLoaderData, useRevalidator } from "react-router";
+import { Suspense, useEffect, useRef, useState } from "react";
+import { Await, useFetcher, useLoaderData, useRevalidator } from "react-router";
 import { useAppBridge } from "@shopify/app-bridge-react";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { authenticate } from "../shopify.server";
@@ -45,10 +45,17 @@ export const loader = async ({ request }) => {
   const workspace = connection
     ? { available: true, linked: true, tenantId: connection.tenantId, tenantName: connection.tenantName || connection.tenantId }
     : await fetchTagiooWorkspace(session.shop);
+  const billing = billingView(connection, session.shop);
+  // Free-plan usage drives the limit banner. It streams in after the page, so a
+  // slow Tagioo answer never delays the app.
+  const usage = !workspace.linked || billing.plan !== "Free"
+    ? null
+    : connection ? fetchTagiooWorkspace(session.shop).then((result) => result.usage || null) : workspace.usage || null;
   return {
     shop: session.shop,
     connection,
-    billing: billingView(connection, session.shop),
+    billing,
+    usage,
     tagioo: {
       ...tagiooAccountLinks(session.shop),
       workspace,
@@ -141,6 +148,38 @@ export const action = async ({ request }) => {
   }
 };
 
+function freeLimitBanner(usage, billing) {
+  if (!usage || usage.plan !== "Free" || !usage.limit) return null;
+  const percent = Math.round((Number(usage.used || 0) / usage.limit) * 100);
+  if (!usage.paused && !usage.graceUntil && percent < 80) return null;
+  const limit = Number(usage.limit).toLocaleString();
+  const planButton = billing.enabled
+    ? <s-button variant="primary" href={billing.planSelectionUrl} target="_top">Choose a plan</s-button>
+    : null;
+  if (usage.paused) {
+    return (
+      <s-banner tone="critical" heading="Tracking is paused">
+        You have used your {limit} free events for this cycle, so new conversions are not being sent. Choose a plan to resume tracking now.
+        {planButton}
+      </s-banner>
+    );
+  }
+  if (usage.graceUntil) {
+    return (
+      <s-banner tone="warning" heading={`You have used your ${limit} free events`}>
+        Tracking keeps running until {new Date(usage.graceUntil).toLocaleString()} so you don&apos;t lose conversions. Choose a plan before then and it continues without a pause.
+        {planButton}
+      </s-banner>
+    );
+  }
+  return (
+    <s-banner tone="info" heading={`You have used ${percent}% of your ${limit} free events`}>
+      Choose a plan before the limit to keep tracking without interruption.
+      {planButton}
+    </s-banner>
+  );
+}
+
 export default function Index() {
   const initial = useLoaderData();
   const fetcher = useFetcher();
@@ -206,6 +245,11 @@ export default function Index() {
 
   return (
     <s-page heading="Tagioo Tracking">
+      <Suspense fallback={null}>
+        <Await resolve={initial.usage}>
+          {(usage) => freeLimitBanner(usage, billing)}
+        </Await>
+      </Suspense>
       <s-section heading={connection ? "Tracking is connected" : workspace.linked ? "Connect this Shopify store" : "Set up Tagioo for this store"}>
         {connection ? (
           <s-stack direction="block" gap="base">
