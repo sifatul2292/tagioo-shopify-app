@@ -2,6 +2,7 @@ import { Outlet, useLoaderData, useRouteError } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { AppProvider } from "@shopify/shopify-app-react-router/react";
 import { authenticate } from "../shopify.server";
+import { POLARIS_URL } from "../polaris";
 
 export const loader = async ({ request }) => {
   await authenticate.admin(request);
@@ -14,7 +15,7 @@ export default function App() {
   const { apiKey } = useLoaderData();
 
   return (
-    <AppProvider embedded apiKey={apiKey}>
+    <AppProvider apiKey={apiKey} polarisUrl={POLARIS_URL}>
       <s-app-nav>
         <s-link href="/app" rel="home">Home</s-link>
         <s-link href="/app/setup">Setup</s-link>

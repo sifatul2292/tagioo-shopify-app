@@ -9,7 +9,7 @@ importers:
   .:
     dependencies:
       '@prisma/client':
-        specifier: ^6.16.3
+        specifier: ^6.19.3
         version: 6.19.3(prisma@6.19.3(typescript@5.9.3))(typescript@5.9.3)
       '@react-router/dev':
         specifier: ^7.12.0
@@ -30,16 +30,16 @@ importers:
         specifier: 4.7.0
         version: 4.7.0
       '@shopify/shopify-app-react-router':
-        specifier: ^1.2.1
-        version: 1.2.1(react-dom@18.3.1(react@18.3.1))(react-router@7.18.2(react-dom@18.3.1(react@18.3.1))(react@18.3.1))(react@18.3.1)
+        specifier: ^4.0.7
+        version: 4.0.7(react-dom@18.3.1(react@18.3.1))(react-router@7.18.2(react-dom@18.3.1(react@18.3.1))(react@18.3.1))(react@18.3.1)
       '@shopify/shopify-app-session-storage-prisma':
-        specifier: ^9.0.0
-        version: 9.0.1(@prisma/client@6.19.3(prisma@6.19.3(typescript@5.9.3))(typescript@5.9.3))(@shopify/shopify-api@13.1.0)(@shopify/shopify-app-session-storage@5.0.1(@shopify/shopify-api@13.1.0))(prisma@6.19.3(typescript@5.9.3))
+        specifier: ^11.0.7
+        version: 11.0.7(@prisma/client@6.19.3(prisma@6.19.3(typescript@5.9.3))(typescript@5.9.3))(@shopify/shopify-api@15.1.5)(@shopify/shopify-app-session-storage@7.0.7(@shopify/shopify-api@15.1.5))(prisma@6.19.3(typescript@5.9.3))
       isbot:
         specifier: ^5.1.31
         version: 5.2.1
       prisma:
-        specifier: ^6.16.3
+        specifier: ^6.19.3
         version: 6.19.3(typescript@5.9.3)
       react:
         specifier: ^18.3.1
@@ -1397,8 +1397,8 @@ packages:
   '@rtsao/scc@1.1.0':
     resolution: {integrity: sha512-zt6OdqaDoOnJ1ZYsCYGt9YmWzDXl4vQdKTyJev62gFhRGKdx7mcT54V9KIjg+d2wi9EXsPvAPKe7i7WjfVWB8g==}
 
-  '@shopify/admin-api-client@1.1.2':
-    resolution: {integrity: sha512-sV5gS8x4kj0KLULlOJkoBzm+tu6tn+1PCK9a6inySv5qtzmf/JxDWtLgaW9vRXeXHo/Sl/p3mBWhY3//fKA8iw==}
+  '@shopify/admin-api-client@2.0.1':
+    resolution: {integrity: sha512-s9Ysgq5we9QI5XYFkOxLX2Sj6F1I/S+f/PDC7WolaELzDhyjvFgR5d68JQDpgrGc8a8uvwzS/OuiXvybUU6sXw==}
 
   '@shopify/api-codegen-preset@1.2.2':
     resolution: {integrity: sha512-NizmrrrxmoIBfrGv/qvrm1ZytkGsFfeaMj14Gj+IDx6JZAK9A72jsTIyQ7DTTKWMPB6F4d7E20dygA7SEYPVEw==}
@@ -1418,8 +1418,8 @@ packages:
     os: [darwin, linux, win32]
     hasBin: true
 
-  '@shopify/graphql-client@1.4.2':
-    resolution: {integrity: sha512-C/fEyx6BZmTGeJv0HSsduhfn5ZbkXk0nePkyo0+xXxorP1I+uvx9pobdFxTfiPnOrh+P6QiKzBgIviksnSo4YA==}
+  '@shopify/graphql-client@2.0.1':
+    resolution: {integrity: sha512-rMWnql45haEQdVnz62azY6yKt67W2jNgyuYLb6cJc6GuQzEp3LNgIUuQRuroGrF0rklt/ZxqPWS2g013ci3lWQ==}
 
   '@shopify/graphql-codegen@0.1.0':
     resolution: {integrity: sha512-G3sSesLj7Czt/J2Bj+XlQ8u4pkfQEt32hsjoS3UGZlf1eAiVw0aBBddp+NI5HqBAi0gM/f7GLRAhG3kktPhZmA==}
@@ -1431,33 +1431,33 @@ packages:
     resolution: {integrity: sha512-e4OKlNHkDNHe9RCOnNgUuAkeTEH028YxS2pGEWhO/f1cHQyekhLVdY8AWznqfvgMlobwwvfgIaF+rc1jtNbYnw==}
     engines: {node: '>=22.18.0', pnpm: '>=10.2.0'}
 
-  '@shopify/shopify-api@13.1.0':
-    resolution: {integrity: sha512-TwYL9kPxOgQwwlc9tmnAmSDs79Gdg9QLaIMCfkaCJxkhWxIHVkPWa74GvbBwnmTtB8jkg61Ja4/Qxrk9bCBUiA==}
-    engines: {node: '>=20.0.0'}
+  '@shopify/shopify-api@15.1.5':
+    resolution: {integrity: sha512-4mj0SKxuSzR13B8cXRMxFGQ4EBI78FZt/ltR4q8xznrwMKQBratI3h9eWh0HAVzmrAqXm/K+rojae6boVk8zQA==}
+    engines: {node: '>=22.0.0'}
 
-  '@shopify/shopify-app-react-router@1.2.1':
-    resolution: {integrity: sha512-37FtkGoHkvXFUsBU/ibhTrlAGoogfq0VodyEckkggi35lrjZfOGX7xKzMWW13QyD6q8bGg/wCBNOW4WANvewEA==}
-    engines: {node: '>=20.0.0'}
+  '@shopify/shopify-app-react-router@4.0.7':
+    resolution: {integrity: sha512-OUh/xGf7xk+bC2P4kDXBWr8dBHAF2kxhiaaloA3WUCzI3Kk7hpkMjDdijNKyyGyxgLy6yO9AOxfYubppw/4oGw==}
+    engines: {node: '>=22.0.0'}
     peerDependencies:
       react: '>=18'
       react-dom: '>=18'
       react-router: ^7.6.2
 
-  '@shopify/shopify-app-session-storage-prisma@9.0.1':
-    resolution: {integrity: sha512-f/RT4X6hSADfh53dl9+cc0Ev9QcTwy01GoJFnNQRmjpSsNdDq7oBuCFbz/IufU+C9MJ/1wGi5haOr0R7VIcd2Q==}
+  '@shopify/shopify-app-session-storage-prisma@11.0.7':
+    resolution: {integrity: sha512-uTyF9unHw8NWlLq8sjQK03gdWA1DfUhm8BRyRv1EiivUPi2mX4XjCjoU1/UCojsAkPibXlguGyT7ar4qk9xopg==}
     peerDependencies:
       '@prisma/client': ^6.19.0
-      '@shopify/shopify-api': ^13.0.0
-      '@shopify/shopify-app-session-storage': ^5.0.0
+      '@shopify/shopify-api': ^15.0.0
+      '@shopify/shopify-app-session-storage': ^7.0.0
       prisma: ^6.19.0
 
-  '@shopify/shopify-app-session-storage@5.0.1':
-    resolution: {integrity: sha512-VL66qkz2w1x5hH14v+swFZAnN36VrFuVi/Lc6FkLTJxCSvSu4fPNYn04kjIxGykgsRb7trLBXC7mF3j8yDUFeA==}
+  '@shopify/shopify-app-session-storage@7.0.7':
+    resolution: {integrity: sha512-RCRC9y8L2HnNORNLke8C/qzBjkSc5wVUP/Kv56dIm2LDpl9B6KqBXgFyKMx6xcwC3vt56FXNIAS+eub6rCuEnw==}
     peerDependencies:
-      '@shopify/shopify-api': ^13.0.0
+      '@shopify/shopify-api': ^15.0.0
 
-  '@shopify/storefront-api-client@1.0.10':
-    resolution: {integrity: sha512-A0ItFW58L5+y/jnnJDEsmt2YcQSt2BG+pNoQOYRpPBJaOLpTj7A13q1QVrE5XYVGZCA6ZQ6FqAtgosHHrkut0Q==}
+  '@shopify/storefront-api-client@2.0.1':
+    resolution: {integrity: sha512-GsEb5L3y8ffqWHr7LPyrs8tFtfZJPlyC1kS3YClGQXX1eWS3HqWysvMwnEiXbYwCA0pUkthvAcqLZj/xXx3wCQ==}
 
   '@shopify/web-pixels-extension@2.18.0':
     resolution: {integrity: sha512-qHp93QKdxJ8UREzkYOje6343An2wvXLUF71uduahiTjBfYXQ7VqIAXoHCwzCnP3Kss1AXLpz7XPaKCRC0ONOTw==}
@@ -2850,6 +2850,10 @@ packages:
     resolution: {integrity: sha512-dJ+LpKyClQZ7NG+j3OensC/mAZkGpukE9YUrgPYvAZj2doVL0edfDgywTUh5CXa0o+nW9a1V9e5+CJTX8+SxRw==}
     engines: {node: '>=18'}
 
+  isbot@5.2.6:
+    resolution: {integrity: sha512-o2QvNgpEkbUBUiFaQ0rJyFV4ZArNNFalAFqbK0fKMLAs4icBnDYZQGpwF1jg4IkwlTE6DVcFSJBg9SnXS4fNWw==}
+    engines: {node: '>=18'}
+
   isexe@2.0.0:
     resolution: {integrity: sha512-RHxMLp9lnKHGHRng9QFhRCMbYAcVpn69smSGcq3f36xjgVVWThj4qqLbTLlq7Ssj8B+fIQ1EuCEGI2lKsyQeIw==}
 
@@ -2976,8 +2980,8 @@ packages:
     resolution: {integrity: sha512-lyuxPGr/Wfhrlem2CL/UcnUc1zcqKAImBDzukY7Y5F/yQiNdko6+fRLevlw1HgMySw7f611UIY408EtxRSoK3Q==}
     hasBin: true
 
-  lossless-json@4.3.1:
-    resolution: {integrity: sha512-SqD/Bg3ZfltBJ2Z14hJ/BihnvtV553WO4g9/ePtlp4lrnl9jF3AdIJt53A/Wkg/0Li+LMfxaBqgx1MiFZdQlpQ==}
+  lossless-json@4.3.4:
+    resolution: {integrity: sha512-zfmBtt+IgL7aiem9qNhAmW8/kZOVzA0Y219UNj/FN7p21hQ4ZOghT4y9FzxQAm/64e4wi4jR7lBXUXy2IrjaMA==}
 
   lower-case-first@2.0.2:
     resolution: {integrity: sha512-EVm/rR94FJTZi3zefZ82fLWab+GX14LJN4HrWBcuo6Evmsl9hEfnqxgcHCKb9q+mNf6EVdsjx/qucYFIIB84pg==}
@@ -4890,7 +4894,7 @@ snapshots:
   '@graphql-tools/optimize@2.0.0(graphql@16.14.2)':
     dependencies:
       graphql: 16.14.2
-      tslib: 2.6.3
+      tslib: 2.8.1
 
   '@graphql-tools/prisma-loader@8.0.17(@types/node@22.20.1)(graphql@16.14.2)(supports-color@7.2.0)':
     dependencies:
@@ -4925,7 +4929,7 @@ snapshots:
       '@ardatan/relay-compiler': 13.0.2(graphql@16.14.2)
       '@graphql-tools/utils': 12.0.0(graphql@16.14.2)
       graphql: 16.14.2
-      tslib: 2.6.3
+      tslib: 2.8.1
 
   '@graphql-tools/schema@10.1.0(graphql@16.14.2)':
     dependencies:
@@ -5347,9 +5351,9 @@ snapshots:
 
   '@rtsao/scc@1.1.0': {}
 
-  '@shopify/admin-api-client@1.1.2':
+  '@shopify/admin-api-client@2.0.1':
     dependencies:
-      '@shopify/graphql-client': 1.4.2
+      '@shopify/graphql-client': 2.0.1
 
   '@shopify/api-codegen-preset@1.2.2(@types/node@22.20.1)(supports-color@7.2.0)(typescript@5.9.3)':
     dependencies:
@@ -5388,7 +5392,7 @@ snapshots:
       esbuild: 0.28.1
       global-agent: 3.0.0
 
-  '@shopify/graphql-client@1.4.2': {}
+  '@shopify/graphql-client@2.0.1': {}
 
   '@shopify/graphql-codegen@0.1.0(graphql@16.14.2)':
     dependencies:
@@ -5402,43 +5406,43 @@ snapshots:
 
   '@shopify/polaris-types@1.0.7': {}
 
-  '@shopify/shopify-api@13.1.0':
+  '@shopify/shopify-api@15.1.5':
     dependencies:
-      '@shopify/admin-api-client': 1.1.2
-      '@shopify/graphql-client': 1.4.2
-      '@shopify/storefront-api-client': 1.0.10
+      '@shopify/admin-api-client': 2.0.1
+      '@shopify/graphql-client': 2.0.1
+      '@shopify/storefront-api-client': 2.0.1
       compare-versions: 6.1.1
-      isbot: 5.2.1
+      isbot: 5.2.6
       jose: 5.10.0
-      lossless-json: 4.3.1
+      lossless-json: 4.3.4
       tslib: 2.8.1
 
-  '@shopify/shopify-app-react-router@1.2.1(react-dom@18.3.1(react@18.3.1))(react-router@7.18.2(react-dom@18.3.1(react@18.3.1))(react@18.3.1))(react@18.3.1)':
+  '@shopify/shopify-app-react-router@4.0.7(react-dom@18.3.1(react@18.3.1))(react-router@7.18.2(react-dom@18.3.1(react@18.3.1))(react@18.3.1))(react@18.3.1)':
     dependencies:
-      '@shopify/admin-api-client': 1.1.2
-      '@shopify/shopify-api': 13.1.0
-      '@shopify/shopify-app-session-storage': 5.0.1(@shopify/shopify-api@13.1.0)
-      '@shopify/storefront-api-client': 1.0.10
+      '@shopify/admin-api-client': 2.0.1
+      '@shopify/shopify-api': 15.1.5
+      '@shopify/shopify-app-session-storage': 7.0.7(@shopify/shopify-api@15.1.5)
+      '@shopify/storefront-api-client': 2.0.1
       compare-versions: 6.1.1
-      isbot: 5.2.1
+      isbot: 5.2.6
       react: 18.3.1
       react-dom: 18.3.1(react@18.3.1)
       react-router: 7.18.2(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
 
-  '@shopify/shopify-app-session-storage-prisma@9.0.1(@prisma/client@6.19.3(prisma@6.19.3(typescript@5.9.3))(typescript@5.9.3))(@shopify/shopify-api@13.1.0)(@shopify/shopify-app-session-storage@5.0.1(@shopify/shopify-api@13.1.0))(prisma@6.19.3(typescript@5.9.3))':
+  '@shopify/shopify-app-session-storage-prisma@11.0.7(@prisma/client@6.19.3(prisma@6.19.3(typescript@5.9.3))(typescript@5.9.3))(@shopify/shopify-api@15.1.5)(@shopify/shopify-app-session-storage@7.0.7(@shopify/shopify-api@15.1.5))(prisma@6.19.3(typescript@5.9.3))':
     dependencies:
       '@prisma/client': 6.19.3(prisma@6.19.3(typescript@5.9.3))(typescript@5.9.3)
-      '@shopify/shopify-api': 13.1.0
-      '@shopify/shopify-app-session-storage': 5.0.1(@shopify/shopify-api@13.1.0)
+      '@shopify/shopify-api': 15.1.5
+      '@shopify/shopify-app-session-storage': 7.0.7(@shopify/shopify-api@15.1.5)
       prisma: 6.19.3(typescript@5.9.3)
 
-  '@shopify/shopify-app-session-storage@5.0.1(@shopify/shopify-api@13.1.0)':
+  '@shopify/shopify-app-session-storage@7.0.7(@shopify/shopify-api@15.1.5)':
     dependencies:
-      '@shopify/shopify-api': 13.1.0
+      '@shopify/shopify-api': 15.1.5
 
-  '@shopify/storefront-api-client@1.0.10':
+  '@shopify/storefront-api-client@2.0.1':
     dependencies:
-      '@shopify/graphql-client': 1.4.2
+      '@shopify/graphql-client': 2.0.1
 
   '@shopify/web-pixels-extension@2.18.0': {}
 
@@ -6828,7 +6832,7 @@ snapshots:
   graphql-tag@2.12.7(graphql@16.14.2):
     dependencies:
       graphql: 16.14.2
-      tslib: 2.6.3
+      tslib: 2.8.1
 
   graphql-ws@6.2.1(graphql@16.14.2)(ws@8.21.3):
     dependencies:
@@ -7104,6 +7108,8 @@ snapshots:
 
   isbot@5.2.1: {}
 
+  isbot@5.2.6: {}
+
   isexe@2.0.0: {}
 
   isomorphic-ws@5.0.0(ws@8.21.3):
@@ -7221,7 +7227,7 @@ snapshots:
     dependencies:
       js-tokens: 4.0.0
 
-  lossless-json@4.3.1: {}
+  lossless-json@4.3.4: {}
 
   lower-case-first@2.0.2:
     dependencies:
