@@ -139,11 +139,12 @@ test("pages are sent complete, so React's stream helper never writes a stray $ i
   assert.doesNotMatch(entry, /onShellReady/);
 });
 
-test("Finish setup only lists open steps and hides once the container is live and set up", () => {
+test("Setup shows each server container step with its state; Home says tracking is on once both are done", () => {
   assert.match(source, /const setupComplete = containerLive && Boolean\(connectedContainer\?\.setupDone\);/);
-  assert.match(source, /\{connection && connectedContainer && !setupComplete \? \(\s*<s-section heading="Finish setup">/);
-  assert.match(source, /\{connectedContainer\.setupDone \? null : \(/);
-  assert.match(source, /heading="Tracking is on"/);
+  // Setup keeps both steps visible with their state; Home says "Tracking is on" only once both are done.
+  assert.match(source, /\{setupComplete \? <s-banner tone="success">Your server container is live and set up/);
+  assert.match(source, /stepBadge\(connectedContainer\.setupDone \? "done" : "todo"\)/);
+  assert.match(source, /heading=\{setupComplete \? "Tracking is on"/);
 });
 
 test("a plan change gets 30 s to reach Tagioo, which may resize the container first", () => {

@@ -1,6 +1,6 @@
 /* global process */
 import { useEffect, useRef, useState } from "react";
-import { useFetcher, useLoaderData, useRevalidator } from "react-router";
+import { useFetcher, useLoaderData, useNavigate, useRevalidator } from "react-router";
 import { useAppBridge } from "@shopify/app-bridge-react";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { authenticate } from "../shopify.server";
@@ -608,7 +608,6 @@ function trackingTestBlock(fetcher) {
   const rows = trackingTestRows(result);
   return (
     <s-stack direction="block" gap="small-200">
-      <s-text type="strong">Tracking test</s-text>
       <s-paragraph>Checks that your server container is published and that its GA4 and Meta connections work. Meta gets one test event, which shows only in Events Manager → Test events.</s-paragraph>
       {result?.error ? <s-banner tone="critical">{result.error}</s-banner> : null}
       {rows.map(([name, state, detail]) => (
@@ -635,7 +634,6 @@ function gtmPreviewBlock(fetcher) {
   const until = result?.expiresAt ? new Date(result.expiresAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "";
   return (
     <s-stack direction="block" gap="small-200">
-      <s-text type="strong">GTM server Preview</s-text>
       <s-paragraph>To debug your server container in Google Tag Manager, start Preview here first, then click Preview in your server container. Preview runs for 60 minutes; start it again to extend.</s-paragraph>
       {result?.error ? <s-banner tone="critical">{result.error}</s-banner> : null}
       {result?.running ? (
@@ -662,8 +660,58 @@ function downloadJson(template, fileName) {
   setTimeout(() => URL.revokeObjectURL(href), 10_000);
 }
 
-export default function Index() {
+// The app's pages, in the Shopify admin sidebar (see routes/app.jsx). They
+// share one loader and action, so each page can run every intent.
+export const APP_PAGES = {
+  home: { path: "/app", heading: "Tagioo Server-Side Tracking" },
+  setup: { path: "/app/setup", heading: "Setup" },
+  tools: { path: "/app/tools", heading: "Test & debug" },
+  plan: { path: "/app/plan", heading: "Plan & billing" },
+  settings: { path: "/app/settings", heading: "Settings" },
+};
+
+// Small layout pieces Polaris web components don't cover: the setup progress
+// rows and the store details list on Home.
+const HOME_CSS = `
+.tg-progress{display:flex;flex-direction:column}
+.tg-progress-row{display:flex;gap:12px;align-items:center;padding:12px 0;border-top:1px solid #ebebeb}
+.tg-progress-row:first-child{border-top:0;padding-top:4px}
+.tg-progress-dot{flex:none;width:22px;height:22px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:650;border:1.5px dashed #b5b5b5;color:#616161;background:#fff}
+.tg-progress-dot--done{border:0;background:#29845a;color:#fff}
+.tg-progress-dot--warn{border:0;background:#ffb800;color:#251a00}
+.tg-progress-text{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.tg-progress-title{font-size:13px;font-weight:600;color:#303030}
+.tg-progress-title--done{color:#616161;text-decoration:line-through;font-weight:500}
+.tg-progress-sub{font-size:12px;color:#616161}
+.tg-progress-bar{height:6px;border-radius:999px;background:#ebebeb;overflow:hidden;margin:2px 0 4px}
+.tg-progress-bar span{display:block;height:100%;background:#29845a;border-radius:999px}
+.tg-facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 24px;margin:0}
+@media (max-width:640px){.tg-facts{grid-template-columns:1fr}}
+.tg-facts dt{font-size:12px;color:#616161;margin:0 0 2px}
+.tg-facts dd{font-size:13px;color:#303030;margin:0;font-weight:550;word-break:break-all}
+.tg-pill{display:inline-flex;align-items:center;background:#e3f1df;color:#0c5132;border-radius:999px;padding:2px 10px;font-size:12px;font-weight:600}
+`;
+
+function progressRow({ key, number, state, title, sub, action }) {
+  const done = state === "done";
+  return (
+    <div key={key} className="tg-progress-row">
+      <span className={`tg-progress-dot${done ? " tg-progress-dot--done" : state === "warn" ? " tg-progress-dot--warn" : ""}`}>
+        {done ? "✓" : state === "warn" ? "!" : number}
+      </span>
+      <div className="tg-progress-text">
+        <span className={`tg-progress-title${done ? " tg-progress-title--done" : ""}`}>{title}</span>
+        {sub ? <span className="tg-progress-sub">{sub}</span> : null}
+      </div>
+      {action && !done ? action : null}
+    </div>
+  );
+}
+
+// eslint-disable-next-line react/prop-types -- view comes from the page routes (app.setup.jsx …)
+export default function Index({ view = "home" }) {
   const initial = useLoaderData();
+  const navigate = useNavigate();
   const fetcher = useFetcher();
   const workspaceFetcher = useFetcher();
   const statusFetcher = useFetcher();
@@ -693,6 +741,8 @@ export default function Index() {
   const canAddContainer = workspace.canAddContainer !== false;
   const showContainerForm = canAddContainer && (addingContainer || connectable.length === 0);
   const { offer, prices } = initial;
+  const page = APP_PAGES[view] || APP_PAGES.home;
+  const go = (name) => navigate(APP_PAGES[name].path);
 
   const planFetcher = useFetcher();
   useEffect(() => {
@@ -704,11 +754,6 @@ export default function Index() {
   const planBilling = planFetcher.data?.billing;
   const currentPlan = (planBilling || billing).plan || "Free";
   const trackingPaused = currentPlan === "Free" && !offer?.handover ? pausedReason(offer) : "";
-  const planSection = (
-    <s-section accessibilityLabel={currentPlan === "Free" ? "Choose your plan" : "Your plan"}>
-      {renderPlanSection({ billing: planBilling || billing, offer, prices, planFetcher })}
-    </s-section>
-  );
 
   useEffect(() => {
     if (fetcher.data?.message) shopify.toast.show(fetcher.data.message);
@@ -764,17 +809,17 @@ export default function Index() {
   // the app never waits on Tagioo.
   const statusSubmit = statusFetcher.submit;
   const connectedShop = connection?.shop || "";
+  const needsStatus = view === "home" || view === "setup" || view === "tools";
   useEffect(() => {
-    if (connectedShop) statusSubmit({ intent: "container-status" }, { method: "post" });
-  }, [connectedShop, statusSubmit]);
+    if (connectedShop && needsStatus) statusSubmit({ intent: "container-status" }, { method: "post" });
+  }, [connectedShop, needsStatus, statusSubmit]);
   useEffect(() => {
     if (dnsFetcher.data?.dnsCheck) statusSubmit({ intent: "container-status" }, { method: "post" });
   }, [dnsFetcher.data, statusSubmit]);
   const containerStatus = statusFetcher.data?.containerStatus || null;
+  const statusLoading = needsStatus && Boolean(connectedShop) && !containerStatus;
   const connectedContainer = containerStatus?.container || null;
   const dnsTarget = containerStatus?.dnsTarget || "";
-  // Only list setup steps that are still open: the domain is not live yet,
-  // or the server template was never generated (Setup Assistant) or downloaded.
   const containerLive = ["live", "http_live"].includes(connectedContainer?.status);
   // Tagioo answered but lists no container for this store: it is connected to
   // tracking settings without a real container (or one that is gone), so its
@@ -797,10 +842,11 @@ export default function Index() {
   }, [webGtmFetcher.data]);
   const webCheckSubmit = webCheckFetcher.submit;
   const webGtmIdOnLoad = initial.connection?.webGtmId || "";
+  const needsWebCheck = view === "home" || view === "setup";
   useEffect(() => {
-    // Opening the app re-checks a saved web container, so the checklist is current.
-    if (webGtmIdOnLoad) webCheckSubmit({ intent: "web-gtm-check" }, { method: "post" });
-  }, [webGtmIdOnLoad, webCheckSubmit]);
+    // Opening Home or Setup re-checks a saved web container, so the checklist is current.
+    if (webGtmIdOnLoad && needsWebCheck) webCheckSubmit({ intent: "web-gtm-check" }, { method: "post" });
+  }, [webGtmIdOnLoad, needsWebCheck, webCheckSubmit]);
   useEffect(() => {
     const result = webTemplateFetcher.data?.webTemplate;
     if (!result) return;
@@ -832,201 +878,312 @@ export default function Index() {
   ) : null;
   const connectError = fetcher.data?.error && fetcher.data.failedIntent === "connect" ? fetcher.data.error : "";
   const createError = fetcher.data?.error && fetcher.data.failedIntent === "create-container" ? fetcher.data.error : "";
+  const b = (text) => <s-text type="strong" fontWeight="bold">{text}</s-text>;
 
-  return (
-    <s-page heading="Tagioo Server-Side Tracking" inlineSize={connection ? "large" : "base"}>
-      {connection && currentPlan === "Free" ? planSection : null}
-      <s-section heading={connection ? (trackingPaused ? "Tracking is paused" : "Tracking is connected") : workspace.linked ? "Connect this Shopify store" : "Set up Tagioo for this store"}>
-        {connection ? (
-          <s-stack direction="block" gap="base">
-            {containerMissing ? (
-              <s-banner tone="critical" heading="This store has no Tagioo container">
-                Its tracking settings do not belong to a container in your Tagioo workspace, so its events and purchases cannot appear in your Event Logs. Disconnect, then add a tracking container for this store.
-              </s-banner>
-            ) : trackingPaused ? (
-              <s-banner tone="warning" heading="No events are being sent">
-                {trackingPaused === "limit"
-                  ? "This store used its 15,000 free events for this 30-day cycle. Choose a plan above to resume tracking."
-                  : "This store's paid plan ended. Choose a plan above to resume tracking."}
-              </s-banner>
+  const helpAside = (
+    <s-section slot="aside" heading="Need help?">
+      <s-stack direction="block" gap="small-200">
+        <s-paragraph>Step-by-step guides for every part of the setup.</s-paragraph>
+        <s-link href="https://tagioo.com/docs#shopify" target="_blank">Tagioo Shopify setup guide</s-link>
+        <s-link href="https://tagioo.com/docs" target="_blank">All Tagioo docs</s-link>
+      </s-stack>
+    </s-section>
+  );
+  const installsAside = (
+    <s-section slot="aside" heading="What Tagioo installs">
+      <s-unordered-list>
+        <s-list-item>A Shopify app pixel for page, product, cart and checkout events</s-list-item>
+        <s-list-item>A signed paid-order webhook for reliable Purchase tracking</s-list-item>
+        <s-list-item>Matching event IDs so browser and server Purchase deduplicate</s-list-item>
+      </s-unordered-list>
+    </s-section>
+  );
+
+  // ---------- Not connected yet: Home is the onboarding; other pages point to it.
+  const onboarding = (
+    <s-section heading={workspace.linked ? "Connect this Shopify store" : "Set up Tagioo for this store"}>
+      <s-stack direction="block" gap="base">
+        {workspace.linked ? (
+          <>
+            <s-banner tone="success" heading={`Tagioo workspace: ${workspace.tenantName}`}>
+              {connectable.length
+                ? "Choose the tracking container for this store and click Connect. Tagioo then installs the app pixel and the paid-order webhook."
+                : "Add a tracking container for this store below. Tagioo then installs the app pixel and the paid-order webhook."}
+            </s-banner>
+            {containers.length ? (
+              <s-stack direction="block" gap="small-200">
+                {containers.map((container) => (
+                  <s-box key={container.id || "primary"} padding="base" border="base" borderRadius="base">
+                    <s-stack direction="inline" gap="base" alignItems="center" justifyContent="space-between">
+                      <s-stack direction="block" gap="small-300">
+                        <s-text type="strong">{container.name}</s-text>
+                        <s-text color="subdued">{hostOf(container.trackingDomain) || "No tracking domain yet"}{container.measurementId ? ` · ${container.measurementId}` : ""}</s-text>
+                        {containerBadge(container.status)}
+                      </s-stack>
+                      {container.connectable ? (
+                        <fetcher.Form method="post">
+                          <input type="hidden" name="intent" value="connect" />
+                          <input type="hidden" name="tenantId" value={workspace.tenantId} />
+                          <input type="hidden" name="containerId" value={container.id} />
+                          <s-button type="submit" variant="primary" {...(busyIntent === "connect" && fetcher.formData?.get("containerId") === container.id ? { loading: true } : {})}>Connect</s-button>
+                        </fetcher.Form>
+                      ) : (
+                        <s-text color="subdued">{container.otherSiteLabel
+                          ? `Set up for your ${container.otherSiteLabel} site`
+                          : container.connectedShop ? `Used by ${container.connectedShop}` : "Finish its setup in the Tagioo dashboard"}</s-text>
+                      )}
+                    </s-stack>
+                  </s-box>
+                ))}
+              </s-stack>
+            ) : null}
+            {connectError ? <s-banner tone="critical" heading="Could not connect">{connectError}</s-banner> : null}
+            {showContainerForm ? (
+              <fetcher.Form method="post">
+                <input type="hidden" name="intent" value="create-container" />
+                <input type="hidden" name="tenantId" value={workspace.tenantId} />
+                <s-stack direction="block" gap="base">
+                  <s-heading>Add a tracking container for this store</s-heading>
+                  {containerGuide(dnsTarget || "bd.tagioo.com")}
+                  <s-text-field
+                    label="Tracking subdomain"
+                    name="trackingDomain"
+                    placeholder="track.yourstore.com"
+                    details={`A new subdomain of your store's own domain, such as track.yourstore.com. Don't use your myshopify.com address or a subdomain that's already in use. It must have a CNAME record pointing to ${dnsTarget || "bd.tagioo.com"}.`}
+                    autocomplete="off"
+                    required
+                  />
+                  <s-text-area
+                    label="Server container config"
+                    name="containerConfig"
+                    rows={3}
+                    details="A long code from Google Tag Manager. Open your Server container, go to Admin → Container settings, and copy the Container Config under “Manually provision tagging server”. Paste the whole code."
+                    required
+                  />
+                  <s-text-field
+                    label="GA4 Measurement ID"
+                    name="ga4MeasurementId"
+                    placeholder="G-XXXXXXXXXX"
+                    details="In Google Analytics: Admin → Data streams → your web stream. The ID starts with G-."
+                    autocomplete="off"
+                    required
+                  />
+                  <s-text-field
+                    label="Meta Pixel ID (optional)"
+                    name="metaPixelId"
+                    details="In Meta Events Manager, the number under your dataset (pixel) name. Leave empty if you don't advertise on Meta."
+                    autocomplete="off"
+                  />
+                  <s-password-field
+                    label="Meta Conversions API access token (optional)"
+                    name="metaAccessToken"
+                    autocomplete="off"
+                    details="Events Manager → your dataset → Settings → Conversions API → Generate access token. Needed together with the Pixel ID."
+                  />
+                  <s-box padding="base" background="subdued" borderRadius="base">
+                    <s-stack direction="block" gap="small-200">
+                      {b("What happens next")}
+                      <s-ordered-list>
+                        <s-list-item>Tagioo creates your container and connects this store. The app pixel and the paid-order webhook are installed for you.</s-list-item>
+                        <s-list-item>At your domain provider, add a {b("CNAME")} record: name = your tracking subdomain (for example {b("track")}), target = {b(dnsTarget || "bd.tagioo.com")}. Then click {b("Check DNS")} on the Setup page. DNS can take a few minutes to an hour.</s-list-item>
+                        <s-list-item>Download the server container template, import it into your GTM Server container (Admin → Import container → {b("Merge")}), and click {b("Publish")}.</s-list-item>
+                        <s-list-item>Place a test order and check Meta Test Events and GA4 Realtime.</s-list-item>
+                      </s-ordered-list>
+                    </s-stack>
+                  </s-box>
+                  {createError ? <s-banner tone="critical" heading="Could not add the container">{createError}</s-banner> : null}
+                  <s-stack direction="inline" gap="base">
+                    <s-button type="submit" variant="primary" {...(busyIntent === "create-container" ? { loading: true } : {})}>Add container and connect</s-button>
+                    {connectable.length ? <s-button variant="tertiary" onClick={() => setAddingContainer(false)}>Cancel</s-button> : null}
+                  </s-stack>
+                </s-stack>
+              </fetcher.Form>
+            ) : canAddContainer ? (
+              <s-button variant="tertiary" onClick={() => setAddingContainer(true)}>Add a new container for this store instead</s-button>
             ) : (
-              <s-banner tone="info" heading="Tracking is on">
-                Storefront events and paid orders go to the tracking domain below. Use Run tracking test any time to check that everything works.
+              <s-banner tone={connectable.length ? "info" : "warning"} heading="Container limit reached">
+                Your Tagioo {workspace.plan || "current"} plan includes {workspace.containerLimit} {workspace.containerLimit === 1 ? "container" : "containers"}, and this workspace already uses {workspace.containersUsed}. To add a container for this store, first move this workspace to a larger plan from a store already connected to it, or from the Tagioo dashboard.
               </s-banner>
             )}
             {dashboardButton}
-            <s-paragraph><s-text>Store: </s-text>{initial.shop}</s-paragraph>
-            <s-paragraph><s-text>Tagioo workspace: </s-text>{connection.tenantName || connection.tenantId}</s-paragraph>
-            <s-paragraph><s-text>Tracking domain: </s-text>{connection.trackingDomain}</s-paragraph>
-            <s-paragraph><s-text>Measurement ID: </s-text>{connection.measurementId}</s-paragraph>
-            <s-paragraph><s-text>Last backend order: </s-text>{connection.lastOrderAt ? new Date(connection.lastOrderAt).toLocaleString() : "Waiting for the first paid order"}</s-paragraph>
-            {containerLive && !trackingPaused ? (
-              <>
-                <s-divider />
-                {trackingTestBlock(trackingTestFetcher)}
-                <s-divider />
-                {gtmPreviewBlock(gtmPreviewFetcher)}
-                <s-divider />
-              </>
+            <unlinkFetcher.Form method="post">
+              <input type="hidden" name="intent" value="unlink" />
+              <input type="hidden" name="tenantId" value={workspace.tenantId} />
+              <s-paragraph>
+                Wrong workspace? <s-button type="submit" variant="tertiary" {...(unlinkFetcher.state !== "idle" ? { loading: true } : {})}>Use a different Tagioo account</s-button>
+              </s-paragraph>
+            </unlinkFetcher.Form>
+          </>
+        ) : workspace.available ? (
+          <>
+            <s-paragraph>Tagioo hosts the server-side tracking container for this store. Create a free workspace for it here; there is no separate sign-up and no card.</s-paragraph>
+            <workspaceFetcher.Form method="post">
+              <input type="hidden" name="intent" value="create-workspace" />
+              <s-button type="submit" variant="primary" {...(workspaceFetcher.state !== "idle" ? { loading: true } : {})}>Create my free Tagioo workspace</s-button>
+            </workspaceFetcher.Form>
+            {workspaceFetcher.data?.error ? (
+              <s-banner tone={workspaceFetcher.data.accountExists ? "warning" : "critical"} heading="Could not create the workspace">
+                {workspaceFetcher.data.error}
+              </s-banner>
             ) : null}
-            <fetcher.Form method="post">
-              <input type="hidden" name="intent" value="disconnect" />
-              <s-button type="submit" tone="critical" variant="secondary" {...(busyIntent === "disconnect" ? { loading: true } : {})}>Disconnect</s-button>
-            </fetcher.Form>
-            <s-text color="subdued">To use a different Tagioo account, disconnect this store first, then choose Use a different Tagioo account.</s-text>
+            <s-paragraph>
+              Already use Tagioo for other websites? <s-link href={loginUrl} target="_blank" onClick={awaitLink}>Sign in to link that account</s-link>. Its plan then moves to Shopify billing for all its sites.
+            </s-paragraph>
+          </>
+        ) : (
+          <>
+            <s-banner tone="warning" heading="Tagioo could not be reached">
+              Reload the app in a moment. If you already have a Tagioo account, you can sign in now; this page updates when you come back.
+            </s-banner>
+            <s-stack direction="inline" gap="base">
+              <s-button href={signupUrl} target="_blank" variant="primary" onClick={awaitLink}>Create free Tagioo account</s-button>
+              <s-button href={loginUrl} target="_blank" onClick={awaitLink}>Sign in to Tagioo</s-button>
+            </s-stack>
+          </>
+        )}
+        <s-banner tone="info" heading="Billed through Shopify">
+          Paid plans are chosen here after you connect this store and are billed on your Shopify invoice; Tagioo never asks for a card. A plan you already paid for on tagioo.com carries over with no second payment.
+        </s-banner>
+      </s-stack>
+    </s-section>
+  );
+
+  if (!connection) {
+    return (
+      <s-page heading={page.heading} inlineSize="base">
+        {view === "home" ? onboarding : (
+          <s-section heading="Connect this store first">
+            <s-stack direction="block" gap="base">
+              <s-paragraph>
+                {view === "plan"
+                  ? "Plans are chosen here after this store is connected to a Tagioo tracking container. They are billed on your Shopify invoice."
+                  : "This page opens up once this store is connected to a Tagioo tracking container. It takes about 5 minutes on Home."}
+              </s-paragraph>
+              <s-stack direction="inline" gap="base">
+                <s-button variant="primary" onClick={() => go("home")}>Go to Home to connect</s-button>
+              </s-stack>
+            </s-stack>
+          </s-section>
+        )}
+        {installsAside}
+        {helpAside}
+      </s-page>
+    );
+  }
+
+  // ---------- Connected: shared pieces.
+  const states = webGtmStates(webGtmId, webGtmCheck);
+  const statusBanner = containerMissing ? (
+    <s-banner tone="critical" heading="This store has no Tagioo container">
+      Its tracking settings do not belong to a container in your Tagioo workspace, so its events and purchases cannot appear in your Event Logs. Open Settings, disconnect, then add a tracking container for this store.
+      <s-button slot="secondary-actions" onClick={() => go("settings")}>Open Settings</s-button>
+    </s-banner>
+  ) : trackingPaused ? (
+    <s-banner tone="warning" heading="Tracking is paused: no events are being sent">
+      {trackingPaused === "limit"
+        ? "This store used its 15,000 free events for this 30-day cycle. Choose a plan to resume tracking."
+        : "This store's paid plan ended. Choose a plan to resume tracking."}
+      <s-button slot="secondary-actions" variant="primary" onClick={() => go("plan")}>Choose a plan</s-button>
+    </s-banner>
+  ) : null;
+
+  // ---------- Home: status, what's left to do, store details.
+  const progressSteps = [
+    { key: "connect", state: "done", title: "Connect this store", sub: `App pixel and paid-order webhook installed on ${initial.shop}.` },
+    {
+      key: "domain",
+      state: containerLive ? "done" : connectedContainer?.status === "dns_pending" ? "warn" : "todo",
+      title: "Make your tracking domain live",
+      sub: statusLoading ? "Checking…" : containerLive ? `${hostOf(connection.trackingDomain)} is live.` : connectedContainer?.status === "dns_pending" ? `Add the CNAME record for ${hostOf(connection.trackingDomain)}, then check DNS.` : "Tagioo is starting your container.",
+      action: <s-button onClick={() => go("setup")}>Go to Setup</s-button>,
+    },
+    {
+      key: "template",
+      state: connectedContainer?.setupDone ? "done" : "todo",
+      title: "Import the server container template into GTM",
+      sub: statusLoading ? "Checking…" : connectedContainer?.setupDone ? "Imported." : "Download it on the Setup page, import it into your GTM server container, then publish.",
+      action: <s-button onClick={() => go("setup")}>Go to Setup</s-button>,
+    },
+    {
+      key: "plan",
+      state: currentPlan !== "Free" ? "done" : trackingPaused ? "warn" : "todo",
+      title: "Choose a plan",
+      sub: currentPlan !== "Free" ? `You're on ${currentPlan}.` : offer?.founding && !offer?.handover ? `Founding offer: $${offer.founding.firstMonthUsd} first month on any plan.` : "Billed on your Shopify invoice. Cancel anytime.",
+      action: <s-button variant={trackingPaused ? "primary" : "secondary"} onClick={() => go("plan")}>See plans</s-button>,
+    },
+  ];
+  const requiredDone = progressSteps.filter((step) => step.state === "done").length;
+  const homeView = (
+    <>
+      <style>{HOME_CSS}</style>
+      {statusBanner || (
+        <s-banner tone={setupComplete ? "success" : "info"} heading={setupComplete ? "Tracking is on" : "Tracking is connected. A few steps left"}>
+          {setupComplete
+            ? "Storefront events and paid orders go to your tracking domain and on to your ad platforms."
+            : "Your store sends events to Tagioo. Finish the steps below so your ad platforms receive them."}
+        </s-banner>
+      )}
+      <s-section heading="Setup progress">
+        <s-stack direction="block" gap="small-200">
+          <s-text color="subdued">{requiredDone} of {progressSteps.length} done</s-text>
+          <div className="tg-progress-bar"><span style={{ width: `${Math.round((requiredDone / progressSteps.length) * 100)}%` }} /></div>
+          <div className="tg-progress">
+            {progressSteps.map((step, index) => progressRow({ ...step, number: index + 1 }))}
+          </div>
+        </s-stack>
+      </s-section>
+      <s-section heading="Optional extras">
+        <div className="tg-progress">
+          {progressRow({
+            key: "web-gtm",
+            number: "+",
+            state: states.allDone ? "done" : webGtmId ? "warn" : "todo",
+            title: "Web GTM container for browser tags",
+            sub: states.allDone ? `${webGtmId} loads on your store pages.` : webGtmId ? `${webGtmId} is saved; a step still needs attention.` : "Add Meta Pixel, Google Ads remarketing, TikTok Pixel or other browser tags.",
+            action: <s-button variant="tertiary" onClick={() => go("setup")}>{webGtmId ? "Review" : "Set up"}</s-button>,
+          })}
+          {progressRow({
+            key: "checkout-pixel",
+            number: "+",
+            state: "todo",
+            title: "Meta Pixel on checkout",
+            sub: "Paste a custom pixel once for browser checkout events that deduplicate with Tagioo's server events.",
+            action: <s-button variant="tertiary" onClick={() => go("setup")}>Set up</s-button>,
+          })}
+        </div>
+      </s-section>
+      <s-section heading="Your tracking">
+        <s-stack direction="block" gap="base">
+          <dl className="tg-facts">
+            <div><dt>Plan</dt><dd>{currentPlan === "Free" ? (trackingPaused ? "None (tracking paused)" : "Free") : currentPlan}</dd></div>
+            <div><dt>Tagioo workspace</dt><dd>{connection.tenantName || connection.tenantId}</dd></div>
+            <div><dt>Tracking domain</dt><dd>{connection.trackingDomain}</dd></div>
+            <div><dt>GA4 Measurement ID</dt><dd>{connection.measurementId}</dd></div>
+            <div><dt>Container status</dt><dd>{statusLoading ? "Checking…" : containerMissing ? <s-badge tone="critical">Missing</s-badge> : containerBadge(connectedContainer?.status)}</dd></div>
+            <div><dt>Last paid order received</dt><dd>{connection.lastOrderAt ? new Date(connection.lastOrderAt).toLocaleString() : "Waiting for the first paid order"}</dd></div>
+          </dl>
+          <s-stack direction="inline" gap="base">
+            {dashboardButton}
+            {containerLive && !trackingPaused ? <s-button onClick={() => go("tools")}>Run tracking test</s-button> : null}
+            <s-button variant="tertiary" onClick={() => go("settings")}>Connection settings</s-button>
           </s-stack>
+        </s-stack>
+      </s-section>
+    </>
+  );
+
+  // ---------- Setup: domain + server template, then the optional web container.
+  const setupView = (
+    <>
+      {statusBanner}
+      <s-section heading="Server container">
+        {statusLoading ? (
+          <s-stack direction="inline" gap="small-200" alignItems="center"><s-spinner size="base" /><s-text color="subdued">Checking your container…</s-text></s-stack>
+        ) : !connectedContainer ? (
+          <s-paragraph>Tagioo could not find this store&apos;s container just now. Reload in a moment, or contact Tagioo support.</s-paragraph>
         ) : (
           <s-stack direction="block" gap="base">
-            {workspace.linked ? (
-              <>
-                <s-banner tone="success" heading={`Tagioo workspace: ${workspace.tenantName}`}>
-                  {connectable.length
-                    ? "Choose the tracking container for this store and click Connect. Tagioo then installs the app pixel and the paid-order webhook."
-                    : "Add a tracking container for this store below. Tagioo then installs the app pixel and the paid-order webhook."}
-                </s-banner>
-                {containers.length ? (
-                  <s-stack direction="block" gap="small-200">
-                    {containers.map((container) => (
-                      <s-box key={container.id || "primary"} padding="base" border="base" borderRadius="base">
-                        <s-stack direction="inline" gap="base" alignItems="center" justifyContent="space-between">
-                          <s-stack direction="block" gap="small-300">
-                            <s-text type="strong">{container.name}</s-text>
-                            <s-text color="subdued">{hostOf(container.trackingDomain) || "No tracking domain yet"}{container.measurementId ? ` · ${container.measurementId}` : ""}</s-text>
-                            {containerBadge(container.status)}
-                          </s-stack>
-                          {container.connectable ? (
-                            <fetcher.Form method="post">
-                              <input type="hidden" name="intent" value="connect" />
-                              <input type="hidden" name="tenantId" value={workspace.tenantId} />
-                              <input type="hidden" name="containerId" value={container.id} />
-                              <s-button type="submit" variant="primary" {...(busyIntent === "connect" && fetcher.formData?.get("containerId") === container.id ? { loading: true } : {})}>Connect</s-button>
-                            </fetcher.Form>
-                          ) : (
-                            <s-text color="subdued">{container.otherSiteLabel
-                              ? `Set up for your ${container.otherSiteLabel} site`
-                              : container.connectedShop ? `Used by ${container.connectedShop}` : "Finish its setup in the Tagioo dashboard"}</s-text>
-                          )}
-                        </s-stack>
-                      </s-box>
-                    ))}
-                  </s-stack>
-                ) : null}
-                {connectError ? <s-banner tone="critical" heading="Could not connect">{connectError}</s-banner> : null}
-                {showContainerForm ? (
-                  <fetcher.Form method="post">
-                    <input type="hidden" name="intent" value="create-container" />
-                    <input type="hidden" name="tenantId" value={workspace.tenantId} />
-                    <s-stack direction="block" gap="base">
-                      <s-heading>Add a tracking container for this store</s-heading>
-                      {containerGuide(dnsTarget || "bd.tagioo.com")}
-                      <s-text-field
-                        label="Tracking subdomain"
-                        name="trackingDomain"
-                        placeholder="track.yourstore.com"
-                        details={`A new subdomain of your store's own domain, such as track.yourstore.com. Don't use your myshopify.com address or a subdomain that's already in use. It must have a CNAME record pointing to ${dnsTarget || "bd.tagioo.com"}.`}
-                        autocomplete="off"
-                        required
-                      />
-                      <s-text-area
-                        label="Server container config"
-                        name="containerConfig"
-                        rows={3}
-                        details="A long code from Google Tag Manager. Open your Server container, go to Admin → Container settings, and copy the Container Config under “Manually provision tagging server”. Paste the whole code."
-                        required
-                      />
-                      <s-text-field
-                        label="GA4 Measurement ID"
-                        name="ga4MeasurementId"
-                        placeholder="G-XXXXXXXXXX"
-                        details="In Google Analytics: Admin → Data streams → your web stream. The ID starts with G-."
-                        autocomplete="off"
-                        required
-                      />
-                      <s-text-field
-                        label="Meta Pixel ID (optional)"
-                        name="metaPixelId"
-                        details="In Meta Events Manager, the number under your dataset (pixel) name. Leave empty if you don't advertise on Meta."
-                        autocomplete="off"
-                      />
-                      <s-password-field
-                        label="Meta Conversions API access token (optional)"
-                        name="metaAccessToken"
-                        autocomplete="off"
-                        details="Events Manager → your dataset → Settings → Conversions API → Generate access token. Needed together with the Pixel ID."
-                      />
-                      <s-box padding="base" background="subdued" borderRadius="base">
-                        <s-stack direction="block" gap="small-200">
-                          <s-text type="strong" fontWeight="bold">What happens next</s-text>
-                          <s-ordered-list>
-                            <s-list-item>Tagioo creates your container and connects this store. The app pixel and the paid-order webhook are installed for you.</s-list-item>
-                            <s-list-item>At your domain provider, add a <s-text type="strong" fontWeight="bold">CNAME</s-text> record: name = your tracking subdomain (for example <s-text type="strong" fontWeight="bold">track</s-text>), target = <s-text type="strong" fontWeight="bold">{dnsTarget || "bd.tagioo.com"}</s-text>. Then click <s-text type="strong" fontWeight="bold">Check DNS</s-text> under Finish setup. DNS can take a few minutes to an hour.</s-list-item>
-                            <s-list-item>Download the server container template, import it into your GTM Server container (Admin → Import container → <s-text type="strong" fontWeight="bold">Merge</s-text>), and click <s-text type="strong" fontWeight="bold">Publish</s-text>.</s-list-item>
-                            <s-list-item>Place a test order and check Meta Test Events and GA4 Realtime.</s-list-item>
-                          </s-ordered-list>
-                        </s-stack>
-                      </s-box>
-                      {createError ? <s-banner tone="critical" heading="Could not add the container">{createError}</s-banner> : null}
-                      <s-stack direction="inline" gap="base">
-                        <s-button type="submit" variant="primary" {...(busyIntent === "create-container" ? { loading: true } : {})}>Add container and connect</s-button>
-                        {connectable.length ? <s-button variant="tertiary" onClick={() => setAddingContainer(false)}>Cancel</s-button> : null}
-                      </s-stack>
-                    </s-stack>
-                  </fetcher.Form>
-                ) : canAddContainer ? (
-                  <s-button variant="tertiary" onClick={() => setAddingContainer(true)}>Add a new container for this store instead</s-button>
-                ) : (
-                  <s-banner tone={connectable.length ? "info" : "warning"} heading="Container limit reached">
-                    Your Tagioo {workspace.plan || "current"} plan includes {workspace.containerLimit} {workspace.containerLimit === 1 ? "container" : "containers"}, and this workspace already uses {workspace.containersUsed}. To add a container for this store, first move this workspace to a larger plan from a store already connected to it, or from the Tagioo dashboard.
-                  </s-banner>
-                )}
-                {dashboardButton}
-                <unlinkFetcher.Form method="post">
-                  <input type="hidden" name="intent" value="unlink" />
-                  <input type="hidden" name="tenantId" value={workspace.tenantId} />
-                  <s-paragraph>
-                    Wrong workspace? <s-button type="submit" variant="tertiary" {...(unlinkFetcher.state !== "idle" ? { loading: true } : {})}>Use a different Tagioo account</s-button>
-                  </s-paragraph>
-                </unlinkFetcher.Form>
-              </>
-            ) : workspace.available ? (
-              <>
-                <s-paragraph>Tagioo hosts the server-side tracking container for this store. Create a free workspace for it here; there is no separate sign-up and no card.</s-paragraph>
-                <workspaceFetcher.Form method="post">
-                  <input type="hidden" name="intent" value="create-workspace" />
-                  <s-button type="submit" variant="primary" {...(workspaceFetcher.state !== "idle" ? { loading: true } : {})}>Create my free Tagioo workspace</s-button>
-                </workspaceFetcher.Form>
-                {workspaceFetcher.data?.error ? (
-                  <s-banner tone={workspaceFetcher.data.accountExists ? "warning" : "critical"} heading="Could not create the workspace">
-                    {workspaceFetcher.data.error}
-                  </s-banner>
-                ) : null}
-                <s-paragraph>
-                  Already use Tagioo for other websites? <s-link href={loginUrl} target="_blank" onClick={awaitLink}>Sign in to link that account</s-link>. Its plan then moves to Shopify billing for all its sites.
-                </s-paragraph>
-              </>
-            ) : (
-              <>
-                <s-banner tone="warning" heading="Tagioo could not be reached">
-                  Reload the app in a moment. If you already have a Tagioo account, you can sign in now; this page updates when you come back.
-                </s-banner>
-                <s-stack direction="inline" gap="base">
-                  <s-button href={signupUrl} target="_blank" variant="primary" onClick={awaitLink}>Create free Tagioo account</s-button>
-                  <s-button href={loginUrl} target="_blank" onClick={awaitLink}>Sign in to Tagioo</s-button>
-                </s-stack>
-              </>
-            )}
-            <s-banner tone="info" heading="Billed through Shopify">
-              Paid plans are chosen here after you connect this store and are billed on your Shopify invoice; Tagioo never asks for a card. A plan you already paid for on tagioo.com carries over with no second payment.
-            </s-banner>
-          </s-stack>
-        )}
-      </s-section>
-
-      {connection && currentPlan !== "Free" ? planSection : null}
-
-      {connection && connectedContainer && !setupComplete ? (
-        <s-section heading="Finish setup">
-          <s-stack direction="block" gap="base">
+            {setupComplete ? <s-banner tone="success">Your server container is live and set up. Nothing to do here.</s-banner> : null}
             <s-stack direction="block" gap="small-200">
               <s-stack direction="inline" gap="small-200" alignItems="center">
                 <s-text type="strong">1. Tracking domain</s-text>
@@ -1035,7 +1192,7 @@ export default function Index() {
               {connectedContainer.status === "dns_pending" ? (
                 <>
                   <s-paragraph>
-                    At your domain provider, add a CNAME record for <s-text type="strong">{hostOf(connection.trackingDomain)}</s-text> that points to <s-text type="strong">{dnsTarget || "bd.tagioo.com"}</s-text>. Then check it here.
+                    At your domain provider, add a CNAME record for {b(hostOf(connection.trackingDomain))} that points to {b(dnsTarget || "bd.tagioo.com")}. Using Cloudflare? Set it to DNS only (grey cloud). Then check it here.
                   </s-paragraph>
                   <dnsFetcher.Form method="post">
                     <input type="hidden" name="intent" value="check-dns" />
@@ -1050,26 +1207,24 @@ export default function Index() {
                 <s-paragraph>{hostOf(connection.trackingDomain)} receives this store&apos;s events.</s-paragraph>
               )}
             </s-stack>
-            {connectedContainer.setupDone ? null : (
-              <>
-                <s-divider />
-                <s-stack direction="block" gap="small-200">
-                  <s-text type="strong">2. Server container template</s-text>
-                  <s-paragraph>
-                    In Google Tag Manager, open your server container, choose Admin → Import container, select this file and choose Merge. Then publish the container.
-                  </s-paragraph>
-                  <templateFetcher.Form method="post">
-                    <input type="hidden" name="intent" value="server-template" />
-                    <s-button type="submit" {...(templateFetcher.state !== "idle" ? { loading: true } : {})}>Download server container template</s-button>
-                  </templateFetcher.Form>
-                </s-stack>
-              </>
-            )}
+            <s-divider />
+            <s-stack direction="block" gap="small-200">
+              <s-stack direction="inline" gap="small-200" alignItems="center">
+                <s-text type="strong">2. Server container template</s-text>
+                {stepBadge(connectedContainer.setupDone ? "done" : "todo")}
+              </s-stack>
+              <s-paragraph>
+                In Google Tag Manager, open your server container, choose Admin → Import container, select this file and choose {b("Merge")}. Then publish the container.
+              </s-paragraph>
+              <templateFetcher.Form method="post">
+                <input type="hidden" name="intent" value="server-template" />
+                <s-button type="submit" {...(templateFetcher.state !== "idle" ? { loading: true } : {})}>{connectedContainer.setupDone ? "Download the template again" : "Download server container template"}</s-button>
+              </templateFetcher.Form>
+            </s-stack>
           </s-stack>
-        </s-section>
-      ) : null}
-
-      {connection ? webGtmSection({
+        )}
+      </s-section>
+      {webGtmSection({
         shop: initial.shop,
         apiKey: initial.apiKey,
         savedId: webGtmId,
@@ -1085,15 +1240,91 @@ export default function Index() {
             .then(() => shopify.toast.show("Checkout pixel code copied"))
             .catch(() => shopify.toast.show("Select the code and copy it", { isError: true }));
         },
-      }) : null}
+      })}
+    </>
+  );
 
-      <s-section slot="aside" heading="What Tagioo installs">
+  // ---------- Test & debug: self-test and GTM server Preview, once the domain is live.
+  const toolsBlocked = statusLoading ? "" : trackingPaused ? "paused" : !containerLive ? "not_live" : "";
+  const toolsView = (
+    <>
+      {statusBanner}
+      {statusLoading ? (
+        <s-section>
+          <s-stack direction="inline" gap="small-200" alignItems="center"><s-spinner size="base" /><s-text color="subdued">Checking your container…</s-text></s-stack>
+        </s-section>
+      ) : toolsBlocked === "not_live" ? (
+        <s-section heading="Available once your tracking domain is live">
+          <s-stack direction="block" gap="base">
+            <s-paragraph>The tracking test and GTM Preview need a live tracking domain. Finish the Server container steps on the Setup page first.</s-paragraph>
+            <s-stack direction="inline" gap="base"><s-button variant="primary" onClick={() => go("setup")}>Go to Setup</s-button></s-stack>
+          </s-stack>
+        </s-section>
+      ) : toolsBlocked === "paused" ? null : (
+        <>
+          <s-section heading="Tracking test">{trackingTestBlock(trackingTestFetcher)}</s-section>
+          <s-section heading="GTM server Preview">{gtmPreviewBlock(gtmPreviewFetcher)}</s-section>
+        </>
+      )}
+      <s-section heading="Check your ad platforms">
         <s-unordered-list>
-          <s-list-item>A Shopify app pixel for page, product, cart and checkout events</s-list-item>
-          <s-list-item>A signed paid-order webhook for reliable Purchase tracking</s-list-item>
-          <s-list-item>Matching event IDs so browser and server Purchase deduplicate</s-list-item>
+          <s-list-item>Meta: Events Manager → your dataset → {b("Test events")}. Server events show as Conversions API.</s-list-item>
+          <s-list-item>Google Analytics: Reports → {b("Realtime")}. Visit your store and watch page views arrive.</s-list-item>
+          <s-list-item>Place a test order: the paid order reaches Tagioo through the order webhook, even if the buyer blocks scripts.</s-list-item>
         </s-unordered-list>
       </s-section>
+    </>
+  );
+
+  // ---------- Plan & billing.
+  const planView = (
+    <>
+      {statusBanner && !trackingPaused ? statusBanner : null}
+      <s-section accessibilityLabel={currentPlan === "Free" ? "Choose your plan" : "Your plan"}>
+        {renderPlanSection({ billing: planBilling || billing, offer, prices, planFetcher })}
+      </s-section>
+    </>
+  );
+
+  // ---------- Settings: connection details and disconnect.
+  const settingsView = (
+    <>
+      <s-section heading="Connection">
+        <s-stack direction="block" gap="base">
+          <dl className="tg-facts">
+            <div><dt>Store</dt><dd>{initial.shop}</dd></div>
+            <div><dt>Tagioo workspace</dt><dd>{connection.tenantName || connection.tenantId}</dd></div>
+            <div><dt>Tracking domain</dt><dd>{connection.trackingDomain}</dd></div>
+            <div><dt>GA4 Measurement ID</dt><dd>{connection.measurementId}</dd></div>
+            <div><dt>Web GTM container</dt><dd>{webGtmId || "Not used"}</dd></div>
+            <div><dt>Last paid order received</dt><dd>{connection.lastOrderAt ? new Date(connection.lastOrderAt).toLocaleString() : "Waiting for the first paid order"}</dd></div>
+          </dl>
+          <s-paragraph>Meta, Google Ads and TikTok credentials, event logs and reports live in the Tagioo dashboard.</s-paragraph>
+          <s-stack direction="inline" gap="base">{dashboardButton}</s-stack>
+        </s-stack>
+      </s-section>
+      <s-section heading="Disconnect this store">
+        <s-stack direction="block" gap="base">
+          <s-paragraph>
+            Removes the Tagioo app pixel and the web GTM app embed setting, and stops sending this store&apos;s events and paid orders to Tagioo. Your Tagioo workspace stays.
+          </s-paragraph>
+          <s-text color="subdued">To use a different Tagioo account, disconnect this store first, then choose Use a different Tagioo account on Home.</s-text>
+          <fetcher.Form method="post">
+            <input type="hidden" name="intent" value="disconnect" />
+            <s-button type="submit" tone="critical" variant="secondary" {...(busyIntent === "disconnect" ? { loading: true } : {})}>Disconnect</s-button>
+          </fetcher.Form>
+        </s-stack>
+      </s-section>
+    </>
+  );
+
+  const views = { home: homeView, setup: setupView, tools: toolsView, plan: planView, settings: settingsView };
+  return (
+    <s-page heading={page.heading} inlineSize={view === "plan" ? "large" : "base"}>
+      {view === "settings" ? <style>{HOME_CSS}</style> : null}
+      {views[view] || homeView}
+      {view === "plan" ? null : installsAside}
+      {view === "plan" ? null : helpAside}
     </s-page>
   );
 }
