@@ -1,6 +1,6 @@
 /* global process */
 import { useEffect, useRef, useState } from "react";
-import { useFetcher, useLoaderData, useNavigate, useRevalidator } from "react-router";
+import { useFetcher, useLoaderData, useLocation, useNavigate, useRevalidator } from "react-router";
 import { useAppBridge } from "@shopify/app-bridge-react";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { authenticate } from "../shopify.server";
@@ -708,8 +708,15 @@ function progressRow({ key, number, state, title, sub, action }) {
   );
 }
 
-// eslint-disable-next-line react/prop-types -- view comes from the page routes (app.setup.jsx …)
-export default function Index({ view = "home" }) {
+// Which page this is, from the URL. React Router wraps each route's default
+// export and passes it only its own props, so the page can't come in as a prop.
+export function pageForPath(pathname) {
+  const path = String(pathname || "").replace(/\/+$/, "");
+  return Object.keys(APP_PAGES).find((name) => APP_PAGES[name].path === path) || "home";
+}
+
+export default function Index() {
+  const view = pageForPath(useLocation().pathname);
   const initial = useLoaderData();
   const navigate = useNavigate();
   const fetcher = useFetcher();

@@ -229,3 +229,24 @@ test("GTM Preview starts the store's preview server or explains it is not set up
   const result = await run({ intent: "gtm-preview" });
   assert.equal(JSON.stringify(result.gtmPreview), JSON.stringify({ running: true, expiresAt: "2026-12-10T20:01:34.265Z" }));
 });
+
+test("each sidebar page picks its view from the URL, since React Router passes route components no custom props", () => {
+  const ctx = vm.createContext({});
+  vm.runInContext(
+    source.slice(source.indexOf("export const APP_PAGES"), source.indexOf("// Small layout pieces")).replace("export ", "")
+      + source.slice(source.indexOf("export function pageForPath"), source.indexOf("export default function Index")).replace("export ", "")
+      + ";globalThis.pageForPath = pageForPath;",
+    ctx,
+  );
+  assert.equal(ctx.pageForPath("/app"), "home");
+  assert.equal(ctx.pageForPath("/app/"), "home");
+  assert.equal(ctx.pageForPath("/app/setup"), "setup");
+  assert.equal(ctx.pageForPath("/app/tools"), "tools");
+  assert.equal(ctx.pageForPath("/app/plan/"), "plan");
+  assert.equal(ctx.pageForPath("/app/settings"), "settings");
+  assert.equal(ctx.pageForPath("/app/unknown"), "home");
+  for (const page of ["setup", "tools", "plan", "settings"]) {
+    const route = readFileSync(new URL(`./routes/app.${page}.jsx`, import.meta.url), "utf8");
+    assert.match(route, /export \{ default, loader, action, headers \} from "\.\/app\._index";/);
+  }
+});
