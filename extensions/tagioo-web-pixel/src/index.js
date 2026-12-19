@@ -302,9 +302,35 @@ register(({ analytics, settings, init, browser }) => {
       items: [lineItem(line)],
     });
   });
+  // Shopify fires payment_info_submitted and checkout_shipping_info_submitted
+  // on every submit. A buyer who clicks Pay now, hits an error, fixes a field
+  // and clicks again makes a second event with its own id, and Meta does not
+  // deduplicate two server events, so AddPaymentInfo counted twice. Each step
+  // goes out once per checkout token; sessionStorage keeps that across a
+  // checkout reload. A checkout without a token is sent as before.
+  const sentSteps = new Set();
+  const firstForCheckout = async (eventName, event) => {
+    const token = String(event.data?.checkout?.token || "");
+    if (!token) return true;
+    const key = `tagioo_${eventName}_${token}`;
+    if (sentSteps.has(key)) return false;
+    sentSteps.add(key);
+    try {
+      const storage = browser?.sessionStorage;
+      if (storage) {
+        if (await storage.getItem(key)) return false;
+        await storage.setItem(key, "1");
+      }
+    } catch { /* storage unavailable: this page's guard only */ }
+    return true;
+  };
+  const sendCheckoutStep = async (eventName, event) => {
+    if (!await firstForCheckout(eventName, event)) return undefined;
+    return send(eventName, event, checkoutDetails(event));
+  };
   analytics.subscribe("checkout_started", (event) => send("begin_checkout", event, checkoutDetails(event)));
-  analytics.subscribe("checkout_shipping_info_submitted", (event) => send("add_shipping_info", event, checkoutDetails(event)));
-  analytics.subscribe("payment_info_submitted", (event) => send("add_payment_info", event, checkoutDetails(event)));
+  analytics.subscribe("checkout_shipping_info_submitted", (event) => sendCheckoutStep("add_shipping_info", event));
+  analytics.subscribe("payment_info_submitted", (event) => sendCheckoutStep("add_payment_info", event));
   analytics.subscribe("checkout_completed", (event) => {
     const details = checkoutDetails(event);
     const orderId = String(event.data?.checkout?.order?.id || event.data?.checkout?.order?.name || event.id)

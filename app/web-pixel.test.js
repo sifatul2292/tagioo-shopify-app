@@ -97,7 +97,7 @@ test("cart lines still read merchandise and send the unit price", async () => {
   assert.equal(params.get("epn.value"), "1399.9");
 });
 
-function runPixelWithBrowser({ href = "https://shop.example.com/", cookies = {}, customer, crypto = globalThis.crypto } = {}) {
+function runPixelWithBrowser({ href = "https://shop.example.com/", cookies = {}, customer, crypto = globalThis.crypto, sessionStorage } = {}) {
   const handlers = new Map();
   const requests = [];
   const jar = { ...cookies };
@@ -115,6 +115,7 @@ function runPixelWithBrowser({ href = "https://shop.example.com/", cookies = {},
           get: async name => jar[name] || "",
           set: async text => { writes.push(text); const [pair] = text.split(";"); const at = pair.indexOf("="); jar[pair.slice(0, at)] = pair.slice(at + 1); return text; },
         },
+        sessionStorage,
       },
     }),
   });
@@ -305,4 +306,36 @@ test("phone_e164 turns a 00 prefix into + and is left out without a phone", asyn
   const without = runPixelWithBrowser();
   await without.handlers.get("checkout_completed")({ id: "e2", clientId: "v", data: { checkout: { order: { id: "57" }, totalPrice: { amount: "1" }, email: "a@b.co" } } });
   assert.equal(without.requests[0].get("ep.user_data.phone_e164"), null);
+});
+
+test("a resubmitted payment step reaches sGTM once per checkout, also after a checkout reload", async () => {
+  // Shopify sent payment_info_submitted twice for one checkout (Pay now, error,
+  // email added, Pay now again): two event ids, so Meta counted both.
+  const store = new Map();
+  const sessionStorage = { getItem: async key => store.get(key) ?? null, setItem: async (key, value) => { store.set(key, value); } };
+  const checkout = { token: "tok-1", totalPrice: { amount: "759", currencyCode: "BDT" }, currencyCode: "BDT", phone: "+8801700000000" };
+  const first = runPixelWithBrowser({ href: "https://shop.example.com/checkouts/cn/tok-1", sessionStorage });
+  await first.handlers.get("payment_info_submitted")({ id: "sh-85da3c70", clientId: "v", data: { checkout } });
+  await first.handlers.get("payment_info_submitted")({ id: "sh-85daa5d6", clientId: "v", data: { checkout: { ...checkout, email: "buyer@example.com" } } });
+  await first.handlers.get("checkout_shipping_info_submitted")({ id: "sh-s1", clientId: "v", data: { checkout } });
+  await first.handlers.get("checkout_shipping_info_submitted")({ id: "sh-s2", clientId: "v", data: { checkout } });
+  assert.deepEqual(first.requests.map(params => [params.get("en"), params.get("ep.event_id")]), [["add_payment_info", "sh-85da3c70"], ["add_shipping_info", "sh-s1"]]);
+  // Same checkout after a reload: a new pixel instance, same session storage.
+  const reloaded = runPixelWithBrowser({ href: "https://shop.example.com/checkouts/cn/tok-1", sessionStorage });
+  await reloaded.handlers.get("payment_info_submitted")({ id: "sh-3", clientId: "v", data: { checkout } });
+  assert.equal(reloaded.requests.length, 0);
+  // Another checkout still sends its own step.
+  await reloaded.handlers.get("payment_info_submitted")({ id: "sh-4", clientId: "v", data: { checkout: { ...checkout, token: "tok-2" } } });
+  assert.deepEqual(reloaded.requests.map(params => params.get("ep.event_id")), ["sh-4"]);
+});
+
+test("without a checkout token or session storage the payment step is guarded per page only", async () => {
+  const noToken = runPixelWithBrowser();
+  await noToken.handlers.get("payment_info_submitted")({ id: "a", clientId: "v", data: { checkout: { totalPrice: { amount: "1" } } } });
+  await noToken.handlers.get("payment_info_submitted")({ id: "b", clientId: "v", data: { checkout: { totalPrice: { amount: "1" } } } });
+  assert.equal(noToken.requests.length, 2);
+  const broken = runPixelWithBrowser({ sessionStorage: { getItem: async () => { throw new Error("denied"); }, setItem: async () => {} } });
+  await broken.handlers.get("payment_info_submitted")({ id: "c", clientId: "v", data: { checkout: { token: "t" } } });
+  await broken.handlers.get("payment_info_submitted")({ id: "d", clientId: "v", data: { checkout: { token: "t" } } });
+  assert.deepEqual(broken.requests.map(params => params.get("ep.event_id")), ["c"]);
 });
