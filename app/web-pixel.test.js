@@ -308,6 +308,30 @@ test("phone_e164 turns a 00 prefix into + and is left out without a phone", asyn
   assert.equal(without.requests[0].get("ep.user_data.phone_e164"), null);
 });
 
+test("a local address phone gets its own country's calling code for every destination", async () => {
+  const cases = [
+    [{ billingAddress: { countryCode: "GB", phone: "07911 123456" } }, "+447911123456"],
+    [{ shippingAddress: { countryCode: "BD", phone: "01712345678" }, billingAddress: { countryCode: "US" } }, "+8801712345678"],
+    [{ billingAddress: { countryCode: "US", phone: "(212) 555-1234" } }, "+12125551234"],
+    [{ billingAddress: { countryCode: "IN", phone: "9123456789" } }, "+919123456789"],
+    [{ billingAddress: { countryCode: "IN", phone: "919123456789" } }, "+919123456789"],
+    [{ billingAddress: { countryCode: "RU", phone: "8 912 345 67 89" } }, "+79123456789"],
+    [{ billingAddress: { countryCode: "IT", phone: "06 1234 5678" } }, "+390612345678"],
+    // checkout.phone is E.164 already and wins over the address.
+    [{ phone: "+15550100200", billingAddress: { countryCode: "GB", phone: "07911 123456" } }, "+15550100200"],
+  ];
+  for (const [index, [checkout, e164]] of cases.entries()) {
+    const run = runPixelWithBrowser();
+    await run.handlers.get("checkout_completed")({
+      id: `e${index}`, clientId: "v",
+      data: { checkout: { order: { id: String(100 + index) }, totalPrice: { amount: "1" }, email: "a@b.co", ...checkout } },
+    });
+    const params = run.requests[0];
+    assert.equal(params.get("ep.user_data.phone_e164"), sha(e164), `E.164 for ${JSON.stringify(checkout)}`);
+    assert.equal(params.get("ep.user_data.phone_number"), sha(e164.slice(1)), `Meta form for ${JSON.stringify(checkout)}`);
+  }
+});
+
 test("a resubmitted payment step reaches sGTM once per checkout, also after a checkout reload", async () => {
   // Shopify sent payment_info_submitted twice for one checkout (Pay now, error,
   // email added, Pay now again): two event ids, so Meta counted both.

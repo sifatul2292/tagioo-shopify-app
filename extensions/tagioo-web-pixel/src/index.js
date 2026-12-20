@@ -18,29 +18,85 @@ async function sha256(value) {
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-// TikTok matches the phone hashed in E.164 form (+ and digits), Meta without
-// the +, so the hit carries both. A leading 00 becomes +.
-function phoneE164(value) {
+// Country calling codes by ISO 3166-1 alpha-2, for phones typed without one.
+const CALLING_CODES = Object.fromEntries(("AD376 AE971 AF93 AG1 AI1 AL355 AM374 AO244 AR54 AS1 AT43 AU61 AW297 AX358 AZ994 " +
+  "BA387 BB1 BD880 BE32 BF226 BG359 BH973 BI257 BJ229 BL590 BM1 BN673 BO591 BQ599 BR55 BS1 BT975 BW267 BY375 BZ501 " +
+  "CA1 CC61 CD243 CF236 CG242 CH41 CI225 CK682 CL56 CM237 CN86 CO57 CR506 CU53 CV238 CW599 CX61 CY357 CZ420 " +
+  "DE49 DJ253 DK45 DM1 DO1 DZ213 EC593 EE372 EG20 EH212 ER291 ES34 ET251 FI358 FJ679 FK500 FM691 FO298 FR33 " +
+  "GA241 GB44 GD1 GE995 GF594 GG44 GH233 GI350 GL299 GM220 GN224 GP590 GQ240 GR30 GT502 GU1 GW245 GY592 " +
+  "HK852 HN504 HR385 HT509 HU36 ID62 IE353 IL972 IM44 IN91 IO246 IQ964 IR98 IS354 IT39 JE44 JM1 JO962 JP81 " +
+  "KE254 KG996 KH855 KI686 KM269 KN1 KP850 KR82 KW965 KY1 KZ7 LA856 LB961 LC1 LI423 LK94 LR231 LS266 LT370 LU352 LV371 LY218 " +
+  "MA212 MC377 MD373 ME382 MF590 MG261 MH692 MK389 ML223 MM95 MN976 MO853 MP1 MQ596 MR222 MS1 MT356 MU230 MV960 MW265 MX52 MY60 MZ258 " +
+  "NA264 NC687 NE227 NF672 NG234 NI505 NL31 NO47 NP977 NR674 NU683 NZ64 OM968 PA507 PE51 PF689 PG675 PH63 PK92 PL48 PM508 PN64 PR1 PS970 PT351 PW680 PY595 " +
+  "QA974 RE262 RO40 RS381 RU7 RW250 SA966 SB677 SC248 SD249 SE46 SG65 SH290 SI386 SJ47 SK421 SL232 SM378 SN221 SO252 SR597 SS211 ST239 SV503 SX1 SY963 SZ268 " +
+  "TC1 TD235 TG228 TH66 TJ992 TK690 TL670 TM993 TN216 TO676 TR90 TT1 TV688 TW886 TZ255 UA380 UG256 US1 UY598 UZ998 " +
+  "VA39 VC1 VE58 VG1 VI1 VN84 VU678 WF681 WS685 XK383 YE967 YT262 ZA27 ZM260 ZW263").split(" ").map((entry) => [entry.slice(0, 2), entry.slice(2)]));
+
+// Digits in a national number (without the trunk 0) where the country code
+// could also open a local number; other countries use a length floor.
+const NATIONAL_LENGTHS = {
+  US: [10], BD: [10], IN: [10], PK: [10], NP: [10], LK: [9], AE: [9], SA: [9], QA: [8], KW: [8], OM: [8], BH: [8],
+  MY: [9, 10], SG: [8], HK: [8], AU: [9], NZ: [8, 9, 10], GB: [10], IE: [9], DE: [10, 11], FR: [9], ES: [9],
+  IT: [9, 10], NL: [9], BE: [8, 9], CH: [9], AT: [10, 11], SE: [9], NO: [8], DK: [8], FI: [9, 10], PL: [9],
+  PT: [9], GR: [10], TR: [10], EG: [10], NG: [10], KE: [9], ZA: [9], BR: [10, 11], MX: [10], AR: [10],
+  CO: [10], CL: [9], PE: [9], CN: [11], JP: [10], KR: [9, 10], ID: [9, 10, 11, 12], PH: [10], TH: [9],
+  VN: [9], TW: [9], IL: [9], JO: [9], IQ: [10], MA: [9], DZ: [9], UA: [9], RO: [9], CZ: [9], HU: [9],
+};
+
+// Every destination matches the phone with its country code: TikTok and
+// Google hash the E.164 form (+ and digits), Meta the same digits without the
+// +, so the hit carries both. Shopify gives checkout.phone in E.164 already,
+// but an address phone comes as the buyer typed it, often local (07911 123456,
+// 01712345678). Such a number gets the calling code of that address's country,
+// with the trunk prefix dropped (a leading 0; 8 in Russia and Kazakhstan; Italy
+// keeps its 0). A leading 00 is an international prefix. A local number whose
+// country is unknown stays as typed.
+function phoneE164(value, countryCode) {
   const raw = String(value ?? "").trim();
   let digits = raw.replace(/\D/g, "");
-  if (!raw.startsWith("+") && digits.startsWith("00")) digits = digits.slice(2);
-  return digits ? `+${digits}` : "";
+  if (!digits) return "";
+  if (raw.startsWith("+")) return `+${digits}`;
+  if (digits.startsWith("00")) return `+${digits.slice(2)}`;
+  const country = String(countryCode ?? "").trim().toUpperCase();
+  const code = CALLING_CODES[country];
+  if (!code) return `+${digits}`;
+  if (country === "RU" || country === "KZ") {
+    if (/^8\d{10}$/.test(digits)) return `+7${digits.slice(1)}`;
+    if (/^7\d{10}$/.test(digits)) return `+${digits}`;
+    return `+7${digits}`;
+  }
+  // Already written with the country code, just without + or 00
+  // (8801712345678, 447911123456, 12125551234): what follows the code must be
+  // a whole national number, so 9123456789 stays an Indian local number.
+  const rest = digits.length - code.length;
+  const lengths = NATIONAL_LENGTHS[code === "1" ? "US" : country];
+  if (!digits.startsWith("0") && digits.startsWith(code) &&
+      (lengths ? lengths.includes(rest) : rest >= (code.length >= 3 ? 7 : 8))) return `+${digits}`;
+  if (digits.startsWith("0") && country !== "IT" && country !== "SM" && country !== "VA") digits = digits.replace(/^0+/, "");
+  return `+${code}${digits}`;
 }
 
 // Fields normalized the way Meta matches them (lowercase; phone digits with
 // country code; city without spaces or punctuation; US zip 5 digits). Names
 // follow the GA4 user_data keys the Tagioo Meta CAPI tag reads; phone_e164 is
-// for the Tagioo TikTok Events API tag.
+// for the Tagioo TikTok Events API tag and Google Ads.
 function customerFields(checkout, customer) {
+  const billing = checkout?.billingAddress || {};
+  const shipping = checkout?.shippingAddress || {};
   const address = checkout?.billingAddress || checkout?.shippingAddress || {};
   const country = lower(address.countryCode);
   let zip = lower(address.zip).replace(/[\s-]/g, "");
   if (country === "us") zip = zip.slice(0, 5);
-  const phone = checkout?.phone || address.phone || customer?.phone || "";
+  // The phone, and the country its local form belongs to.
+  const [phone, phoneCountry] = checkout?.phone ? [checkout.phone, country]
+    : billing.phone ? [billing.phone, billing.countryCode]
+    : shipping.phone ? [shipping.phone, shipping.countryCode]
+    : [customer?.phone || "", country];
+  const e164 = phoneE164(phone, phoneCountry);
   return {
     email_address: lower(checkout?.email || customer?.email),
-    phone_number: String(phone).replace(/\D/g, ""),
-    phone_e164: phoneE164(phone),
+    phone_number: e164.slice(1),
+    phone_e164: e164,
     first_name: lower(address.firstName || customer?.firstName),
     last_name: lower(address.lastName || customer?.lastName),
     city: lower(address.city).replace(/[^\p{L}\p{N}]/gu, ""),
