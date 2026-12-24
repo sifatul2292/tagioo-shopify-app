@@ -316,6 +316,7 @@ export async function sendOrderToTagioo({ shop, order, topic }) {
     status: topic === "ORDERS_PAID" ? "paid" : String(order.financial_status || ""),
     order_type: "shopify",
     source: "tagioo-shopify-app",
+    source_name: String(order.source_name || ""),
     customer_id: String(order.customer?.admin_graphql_api_id || order.customer?.id || ""),
     email: order.email || order.customer?.email || "",
     phone: order.phone || order.billing_address?.phone || order.customer?.phone || "",

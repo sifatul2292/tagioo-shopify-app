@@ -22,3 +22,11 @@ test("queues only purchase delivery and customer-redaction fields", () => {
   assert.equal(JSON.stringify(payload).includes("private"), false);
   assert.equal(JSON.stringify(payload).includes("payment_gateway_names"), false);
 });
+
+test("keeps the order source through the delivery queue", () => {
+  for (const source_name of ["web", "pos", "shopify_draft_order", "subscription_contract_checkout_one", "755357713"]) {
+    const queued = JSON.parse(JSON.stringify(orderDeliveryPayload({ id: 42, source_name })));
+    assert.equal(queued.source_name, source_name);
+  }
+  assert.equal("source_name" in JSON.parse(JSON.stringify(orderDeliveryPayload({ id: 42 }))), false);
+});

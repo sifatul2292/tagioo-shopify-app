@@ -10,6 +10,9 @@ export function orderDeliveryPayload(order) {
     presentment_currency: order.presentment_currency,
     created_at: order.created_at,
     financial_status: order.financial_status,
+    // Where Shopify says the order came from (web, pos, shopify_draft_order, ...).
+    // Tagioo uses it to keep orders without a shopper's checkout out of recovery.
+    source_name: order.source_name,
     email: order.email,
     phone: order.phone,
     browser_ip: order.browser_ip,
