@@ -57,6 +57,15 @@ model StoreConnection {
   updatedAt        DateTime @updatedAt
 }
 
+// Kept apart from StoreConnection, which is deleted when a store disconnects:
+// a store that already answered must not be asked again after reconnecting.
+model ReviewPrompt {
+  shop                    String    @id
+  reviewPromptShownAt     DateTime?
+  reviewPromptDismissedAt DateTime?
+  reviewPromptClickedAt   DateTime?
+}
+
 model OrderDelivery {
   id            String   @id
   shop          String

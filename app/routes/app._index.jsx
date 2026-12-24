@@ -1,5 +1,5 @@
 /* global process */
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useFetcher, useLoaderData, useLocation, useNavigate, useRevalidator } from "react-router";
 import { useAppBridge } from "@shopify/app-bridge-react";
 import { boundary } from "@shopify/shopify-app-react-router/server";
@@ -7,6 +7,7 @@ import { authenticate } from "../shopify.server";
 import db from "../db.server";
 import { retainPrivacyRoute } from "../privacy-routing.server";
 import { buildCheckoutPixel } from "../checkout-pixel";
+import { REVIEW_URL, SUPPORT_URL, reviewPromptAllowed } from "../review-prompt";
 import { billingView, disconnectShopifyBilling, syncShopifyBilling } from "../billing.server";
 import {
   PLAN_PRICES_USD,
@@ -34,6 +35,7 @@ import {
   deleteWebPixel,
   ensureWebPixel,
   fetchBillingOffer,
+  fetchReviewActivation,
   fetchServerTemplate,
   fetchTagiooWorkspace,
   isNetworkError,
@@ -164,6 +166,25 @@ export const action = async ({ request }) => {
     } catch (error) {
       return { unlinked: false, error: isNetworkError(error) ? "Tagioo could not be reached just now. Please try again in a moment." : error.message };
     }
+  }
+
+  // Review request on Home. "status" decides whether to show it; the other two
+  // record what the merchant did with it.
+  if (intent === "review-status") {
+    const record = await db.reviewPrompt.findUnique({ where: { shop: session.shop } });
+    if (!reviewPromptAllowed(record)) return { reviewPrompt: { show: false } };
+    // An activation point, once reached, stays reached.
+    if (!record?.reviewPromptShownAt) {
+      const existing = await db.storeConnection.findUnique({ where: { shop: session.shop } });
+      if (!existing || !await fetchReviewActivation(session.shop, existing.tenantId)) return { reviewPrompt: { show: false } };
+      await saveReviewPrompt(session.shop, { reviewPromptShownAt: new Date() });
+    }
+    return { reviewPrompt: { show: true } };
+  }
+
+  if (intent === "review-dismiss" || intent === "review-click") {
+    await saveReviewPrompt(session.shop, { [intent === "review-click" ? "reviewPromptClickedAt" : "reviewPromptDismissedAt"]: new Date() });
+    return { reviewPrompt: { show: false } };
   }
 
   if (intent === "container-status") {
@@ -300,6 +321,10 @@ export const action = async ({ request }) => {
     return { ok: false, error: message, failedIntent: intent };
   }
 };
+
+function saveReviewPrompt(shop, fields) {
+  return db.reviewPrompt.upsert({ where: { shop }, create: { shop, ...fields }, update: fields });
+}
 
 // Installs or updates the app pixel with the container's settings and stores
 // the connection. Tagioo has already recorded this store on the container.
@@ -689,6 +714,7 @@ const HOME_CSS = `
 @media (max-width:640px){.tg-facts{grid-template-columns:1fr}}
 .tg-facts dt{font-size:12px;color:#616161;margin:0 0 2px}
 .tg-facts dd{font-size:13px;color:#303030;margin:0;font-weight:550;word-break:break-all}
+.tg-foot{text-align:center;font-size:12px;color:#616161;padding:4px 0 12px}
 .tg-pill{display:inline-flex;align-items:center;background:#e3f1df;color:#0c5132;border-radius:999px;padding:2px 10px;font-size:12px;font-weight:600}
 `;
 
@@ -705,6 +731,22 @@ function progressRow({ key, number, state, title, sub, action }) {
       </div>
       {action && !done ? action : null}
     </div>
+  );
+}
+
+// The same request for every store, whatever its results (see review-prompt.js).
+function reviewBanner({ bannerRef, onReview, onDismiss }) {
+  return (
+    <s-banner ref={bannerRef} tone="info" heading="How is Tagioo working for your store?" dismissible>
+      <s-stack direction="block" gap="base">
+        <s-paragraph>Your feedback helps other merchants decide. Would you leave an honest review on the Shopify App Store?</s-paragraph>
+        <s-stack direction="inline" gap="small-200">
+          <s-button href={REVIEW_URL} target="_blank" variant="primary" onClick={onReview}>Write a review</s-button>
+          <s-button variant="secondary" onClick={onDismiss}>Not now</s-button>
+        </s-stack>
+        <s-paragraph>Something not working? <s-link href={SUPPORT_URL} target="_blank">Contact support</s-link></s-paragraph>
+      </s-stack>
+    </s-banner>
   );
 }
 
@@ -833,6 +875,31 @@ export default function Index() {
   // events and purchases never reach the workspace's Event Logs.
   const containerMissing = Boolean(containerStatus?.available) && !connectedContainer;
   const setupComplete = containerLive && Boolean(connectedContainer?.setupDone);
+
+  // Asked after the page has loaded, so Home never waits for it.
+  const reviewFetcher = useFetcher();
+  const reviewSubmit = reviewFetcher.submit;
+  const [reviewAnswered, setReviewAnswered] = useState(false);
+  useEffect(() => {
+    if (connectedShop && view === "home") reviewSubmit({ intent: "review-status" }, { method: "post" });
+  }, [connectedShop, view, reviewSubmit]);
+  const answerReview = useCallback((intent) => {
+    setReviewAnswered(true);
+    reviewSubmit({ intent }, { method: "post" });
+  }, [reviewSubmit]);
+  const showReviewBanner = !reviewAnswered && Boolean(reviewFetcher.data?.reviewPrompt?.show);
+  const reviewBannerRef = useRef(null);
+  useEffect(() => {
+    // The banner's close button. React 18 does not attach custom element events.
+    const element = showReviewBanner ? reviewBannerRef.current : null;
+    if (!element) return undefined;
+    const dismissed = () => answerReview("review-dismiss");
+    element.addEventListener("dismiss", dismissed);
+    return () => element.removeEventListener("dismiss", dismissed);
+  }, [showReviewBanner, answerReview]);
+  const reviewLink = (
+    <s-link href={REVIEW_URL} target="_blank" onClick={() => answerReview("review-click")}>Leave a review</s-link>
+  );
 
   const webGtmId = webGtmFetcher.data?.webGtm && "gtmId" in webGtmFetcher.data.webGtm
     ? webGtmFetcher.data.webGtm.gtmId
@@ -1130,6 +1197,11 @@ export default function Index() {
             : "Your store sends events to Tagioo. Finish the steps below so your ad platforms receive them."}
         </s-banner>
       )}
+      {showReviewBanner ? reviewBanner({
+        bannerRef: reviewBannerRef,
+        onReview: () => answerReview("review-click"),
+        onDismiss: () => answerReview("review-dismiss"),
+      }) : null}
       <s-section heading="Setup progress">
         <s-stack direction="block" gap="small-200">
           <s-text color="subdued">{requiredDone} of {progressSteps.length} done</s-text>
@@ -1176,6 +1248,7 @@ export default function Index() {
           </s-stack>
         </s-stack>
       </s-section>
+      <div className="tg-foot">{reviewLink}</div>
     </>
   );
 
@@ -1190,7 +1263,7 @@ export default function Index() {
           <s-paragraph>Tagioo could not find this store&apos;s container just now. Reload in a moment, or contact Tagioo support.</s-paragraph>
         ) : (
           <s-stack direction="block" gap="base">
-            {setupComplete ? <s-banner tone="success">Your server container is live and set up. Nothing to do here.</s-banner> : null}
+            {setupComplete ? <s-banner tone="success">Your server container is live and set up. Nothing to do here. {reviewLink}</s-banner> : null}
             <s-stack direction="block" gap="small-200">
               <s-stack direction="inline" gap="small-200" alignItems="center">
                 <s-text type="strong">1. Tracking domain</s-text>

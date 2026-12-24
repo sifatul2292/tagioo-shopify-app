@@ -106,6 +106,20 @@ export async function fetchTagiooWorkspace(shop, tenantId = "") {
   }
 }
 
+// Whether this store has reached one of the activation points for the review
+// request (first server-side purchase, first deduplicated purchase, or a week
+// of events). False when Tagioo can't be asked or predates this call.
+export async function fetchReviewActivation(shop, tenantId = "") {
+  if (!appSecretUsable) return false;
+  try {
+    const result = await signedTagiooPost("/api/integrations/shopify/workspace", { shop, tenantId, intent: "review-status" }, 9_000);
+    return result.activated === true;
+  } catch (error) {
+    console.error(`[Tagioo] review status lookup failed for ${shop}: ${error.message}`);
+    return false;
+  }
+}
+
 export function isNetworkError(error) {
   return /fetch failed|no response available|network|timeout|aborted|ECONNRESET|ETIMEDOUT|socket/i.test(String(error?.message || ""));
 }

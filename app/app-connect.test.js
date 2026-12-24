@@ -2,14 +2,16 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
+import { REVIEW_SNOOZE_MS, REVIEW_URL, reviewPromptAllowed } from "./review-prompt.js";
 
 const source = readFileSync(new URL("./routes/app._index.jsx", import.meta.url), "utf8");
 const actionSource = source.slice(source.indexOf("export const action"), source.indexOf("// Installs or updates the app pixel")).replace("export ", "");
 const saveSource = source.slice(source.indexOf("async function saveConnection"), source.indexOf("const containerStatusText"));
 
-function harness({ connect, create, published = "published", embed = "on", ga4History = "off" } = {}) {
+function harness({ activated = false, connect, create, published = "published", embed = "on", ga4History = "off" } = {}) {
   const calls = { connect: [], create: [], pixel: [], upsert: [], unlink: [], release: [], webGtm: [], failDisconnect: false };
   const rows = new Map();
+  const reviews = new Map();
   const linked = { tenantId: "review", tenantName: "Review", trackingDomain: "https://review-track.tagioo.example", measurementId: "G-REVIEW", integrationToken: "t".repeat(64) };
   const ctx = vm.createContext({
     console: { error: () => {} },
@@ -31,7 +33,12 @@ function harness({ connect, create, published = "published", embed = "on", ga4Hi
         rows.set(where.shop, row);
         return row;
       },
+    }, reviewPrompt: {
+      findUnique: async ({ where }) => reviews.get(where.shop) || null,
+      upsert: async ({ where, create: created, update }) => { reviews.set(where.shop, reviews.has(where.shop) ? { ...reviews.get(where.shop), ...update } : created); },
     } },
+    reviewPromptAllowed,
+    fetchReviewActivation: async (shop, tenantId) => { calls.activation = { shop, tenantId }; return typeof activated === "function" ? activated() : activated; },
     retainPrivacyRoute: async () => {},
     syncShopifyBilling: async () => {},
     billingView: () => ({ plan: "Free" }),
@@ -61,7 +68,7 @@ function harness({ connect, create, published = "published", embed = "on", ga4Hi
     for (const [key, value] of Object.entries(fields)) form.set(key, value);
     return action({ request: { formData: async () => form } });
   };
-  return { run, calls, rows };
+  return { run, calls, rows, reviews };
 }
 
 test("Connect links the chosen container and installs the pixel without any code", async () => {
@@ -249,4 +256,55 @@ test("each sidebar page picks its view from the URL, since React Router passes r
     const route = readFileSync(new URL(`./routes/app.${page}.jsx`, import.meta.url), "utf8");
     assert.match(route, /export \{ default, loader, action, headers \} from "\.\/app\._index";/);
   }
+});
+
+const reviewer = "reviewer.myshopify.com";
+const shown = async (run) => (await run({ intent: "review-status" })).reviewPrompt.show;
+
+test("the review request waits for an activation point, then records when it was shown", async () => {
+  let activated = false;
+  const { run, calls, reviews } = harness({ activated: () => activated });
+  activated = true;
+  assert.equal(await shown(run), false, "not connected yet");
+  await run({ intent: "connect", tenantId: "review", containerId: "setup_a" });
+  activated = false;
+  assert.equal(await shown(run), false);
+  assert.equal(reviews.size, 0);
+  activated = true;
+  assert.equal(await shown(run), true);
+  assert.deepEqual({ ...calls.activation }, { shop: reviewer, tenantId: "review" });
+  assert.ok(Number(reviews.get(reviewer).reviewPromptShownAt) > 0);
+  activated = false;
+  assert.equal(await shown(run), true, "an activation point stays reached");
+});
+
+test("Not now hides the review request for 90 days; Write a review ends it for good", async () => {
+  const { run, reviews } = harness({ activated: true });
+  await run({ intent: "connect", tenantId: "review", containerId: "setup_a" });
+  await shown(run);
+  await run({ intent: "review-dismiss" });
+  assert.equal(await shown(run), false);
+  reviews.get(reviewer).reviewPromptDismissedAt = new Date(Date.now() - REVIEW_SNOOZE_MS + 60_000);
+  assert.equal(await shown(run), false);
+  reviews.get(reviewer).reviewPromptDismissedAt = new Date(Date.now() - REVIEW_SNOOZE_MS);
+  assert.equal(await shown(run), true);
+  await run({ intent: "review-click" });
+  assert.ok(Number(reviews.get(reviewer).reviewPromptClickedAt) > 0);
+  assert.equal(await shown(run), false);
+  // Disconnecting deletes the connection, not the answer.
+  await run({ intent: "disconnect" });
+  await run({ intent: "connect", tenantId: "review", containerId: "setup_a" });
+  assert.equal(await shown(run), false);
+});
+
+test("the review request keeps Shopify's review rules: exact neutral copy, one link, no rating filter", () => {
+  const banner = source.slice(source.indexOf("function reviewBanner("), source.indexOf("// Which page this is"));
+  for (const copy of [
+    "How is Tagioo working for your store?",
+    "Your feedback helps other merchants decide. Would you leave an honest review on the Shopify App Store?",
+    ">Write a review<", ">Not now<", "Something not working? <s-link href={SUPPORT_URL}", ">Contact support<",
+  ]) assert.ok(banner.includes(copy), copy);
+  assert.equal(REVIEW_URL, "https://apps.shopify.com/tagioo-tracking#modal-show=WriteReviewModal");
+  assert.doesNotMatch(banner, /star|rating|discount|credit|happy/i);
+  assert.match(readFileSync(new URL("./routes/webhooks.shop.redact.jsx", import.meta.url), "utf8"), /db\.reviewPrompt\.deleteMany\(\{ where: \{ shop \} \}\)/);
 });

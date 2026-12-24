@@ -7,6 +7,7 @@ export const action = async ({ request }) => {
   await sendPrivacyEventToTagioo({ shop, payload, topic });
   await db.orderDelivery.deleteMany({ where: { shop } });
   await db.storeConnection.deleteMany({ where: { shop } });
+  await db.reviewPrompt.deleteMany({ where: { shop } });
   await db.session.deleteMany({ where: { shop } });
   return new Response();
 };
