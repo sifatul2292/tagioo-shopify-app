@@ -11,6 +11,7 @@ import { REVIEW_URL, SUPPORT_URL, reviewPromptAllowed } from "../review-prompt";
 import { billingView, disconnectShopifyBilling, syncShopifyBilling } from "../billing.server";
 import {
   PLAN_PRICES_USD,
+  planPrices,
   cancelPlanSubscription,
   createPlanSubscription,
   fetchActiveSubscription,
@@ -82,7 +83,7 @@ export const loader = async ({ request }) => {
     apiKey: (typeof process !== "undefined" && process.env.SHOPIFY_API_KEY) || "",
     connection,
     offer,
-    prices: PLAN_PRICES_USD,
+    prices: planPrices(offer),
     billing: billingView(connection, session.shop),
     tagioo: {
       ...tagiooAccountLinks(session.shop),

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   planNameForSubscription,
+  planPrices,
   subscriptionCycle,
   subscriptionHasFoundingDiscount,
   subscriptionInput,
@@ -23,6 +24,15 @@ test("founding stores get $3 for the first 30 days, then the plan price", () => 
   assert.equal(input.returnUrl, "https://admin.shopify.com/store/demo/apps/tagioo-tracking?billing=approved");
   const pro = subscriptionInput({ plan: "Pro", shop: "demo.myshopify.com", offer: { founding: { firstMonthUsd: 3 } } });
   assert.equal(pro.lineItems[0].plan.appRecurringPricingDetails.discount.value.amount, 47);
+});
+
+test("the panel can lower a price for a country, never raise it", () => {
+  const offer = { founding: { firstMonthUsd: 3 }, monthlyUsd: { Starter: 12, Pro: 500, Enterprise: "x", Agency: 1 } };
+  assert.deepEqual(planPrices(offer), { Starter: 12, Pro: 50, Enterprise: 100 });
+  assert.deepEqual(planPrices({ monthlyUsd: { Starter: 0 } }), planPrices(null));
+  const details = subscriptionInput({ plan: "Starter", shop: "demo.myshopify.com", offer }).lineItems[0].plan.appRecurringPricingDetails;
+  assert.equal(details.price.amount, 12);
+  assert.deepEqual(details.discount, { durationLimitInIntervals: 1, value: { amount: 9 } });
 });
 
 test("a plan paid on tagioo.com carries over as trial days with no founding discount", () => {

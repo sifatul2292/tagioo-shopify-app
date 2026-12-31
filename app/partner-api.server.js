@@ -9,6 +9,15 @@ export const PLAN_PRICES_USD = { Starter: 30, Pro: 50, Enterprise: 100 };
 export const PAID_PLANS = Object.keys(PLAN_PRICES_USD);
 const SUBSCRIPTION_PREFIX = "Tagioo ";
 
+// Monthly prices for this store. The Tagioo panel can lower one for a country
+// (offer.monthlyUsd, e.g. Starter $12 in Bangladesh); it can never raise a price.
+export function planPrices(offer = null) {
+  return Object.fromEntries(Object.entries(PLAN_PRICES_USD).map(([plan, regular]) => {
+    const local = Number(offer?.monthlyUsd?.[plan]);
+    return [plan, local >= 1 && local < regular ? local : regular];
+  }));
+}
+
 export function shopifyBillingEnabled() {
   return process.env.SHOPIFY_BILLING_ENABLED === "true";
 }
@@ -66,9 +75,10 @@ export function subscriptionHasFoundingDiscount(subscription) {
 // Variables for appSubscriptionCreate. `offer` comes from the Tagioo panel
 // (POST /api/integrations/shopify/workspace, intent "billing-offer"):
 //   founding: { firstMonthUsd } → first 30 days cost firstMonthUsd, then the plan price
+//   monthlyUsd: { Starter: 12 } → lower monthly price for this store (planPrices)
 //   handover: { trialDays }     → no charge until the tagioo.com-paid period ends
 export function subscriptionInput({ plan, shop, offer = null, test = false }) {
-  const price = PLAN_PRICES_USD[plan];
+  const price = planPrices(offer)[plan];
   if (!price) throw new Error(`Unknown Tagioo plan "${plan}".`);
   const trialDays = Math.max(0, Math.min(31, Math.floor(Number(offer?.handover?.trialDays || 0))));
   const firstMonthUsd = Number(offer?.founding?.firstMonthUsd);

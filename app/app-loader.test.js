@@ -14,7 +14,7 @@ test("app loader renders saved state without waiting for billing", async () => {
     db: { storeConnection: { findUnique: async () => connection } },
     billingView: () => ({ plan: "Free" }),
     tagiooAccountLinks: () => ({}),
-    shopifyBillingEnabled: () => false, PLAN_PRICES_USD: {}, fetchBillingOffer: async () => null,
+    shopifyBillingEnabled: () => false, PLAN_PRICES_USD: {}, planPrices: () => ({}), fetchBillingOffer: async () => null,
     tagiooDashboardUrl: () => "",
     fetchTagiooWorkspace: async () => { throw new Error("connected stores must not look up the workspace"); },
     syncShopifyBilling: () => { syncing = true; return new Promise(() => {}); },
@@ -37,7 +37,7 @@ test("plan approval return renders refreshed confirmed billing state", async () 
     db: { storeConnection: { findUnique: async () => connection } },
     billingView: value => ({ plan: value.billingPlan }),
     tagiooAccountLinks: () => ({}),
-    shopifyBillingEnabled: () => false, PLAN_PRICES_USD: {}, fetchBillingOffer: async () => null,
+    shopifyBillingEnabled: () => false, PLAN_PRICES_USD: {}, planPrices: () => ({}), fetchBillingOffer: async () => null,
     tagiooDashboardUrl: () => "",
     fetchTagiooWorkspace: async () => { throw new Error("connected stores must not look up the workspace"); },
     syncShopifyBilling: async (_, { force }) => {
