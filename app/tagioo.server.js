@@ -79,6 +79,13 @@ export async function fetchBillingOffer(shop, tenantId = "") {
   }
 }
 
+// Tells Tagioo about the store's Shopify charge while this app has no connection
+// for it (billing.server.js sends it for connected stores).
+export async function sendStoreBilling({ shop, tenantId = "", state }) {
+  requireAppLink();
+  return signedTagiooPost("/api/integrations/shopify/workspace", { ...state, shop, tenantId, intent: "store-billing" }, 30_000);
+}
+
 // Which Tagioo workspace this store belongs to, and that workspace's tracking
 // containers. `available: false` means the link is not configured or Tagioo
 // did not answer; the UI then falls back to the plain account links.

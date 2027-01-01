@@ -8,7 +8,7 @@ import db from "../db.server";
 import { retainPrivacyRoute } from "../privacy-routing.server";
 import { buildCheckoutPixel } from "../checkout-pixel";
 import { REVIEW_URL, SUPPORT_URL, reviewPromptAllowed } from "../review-prompt";
-import { billingView, disconnectShopifyBilling, syncShopifyBilling } from "../billing.server";
+import { billingView, disconnectShopifyBilling, endStoreBilling, storeBillingView, syncShopifyBilling, syncStoreBilling } from "../billing.server";
 import {
   PLAN_PRICES_USD,
   planPrices,
@@ -77,14 +77,22 @@ export const loader = async ({ request }) => {
     ? { available: true, linked: true, tenantId: connection.tenantId, tenantName: connection.tenantName || connection.tenantId }
     : await fetchTagiooWorkspace(session.shop);
   // Founding $3 first month / tagioo.com handover, shown on the plan cards.
-  const offer = connection && shopifyBillingEnabled() ? await fetchBillingOffer(session.shop, connection.tenantId) : null;
+  const offer = workspace.linked && shopifyBillingEnabled() ? await fetchBillingOffer(session.shop, workspace.tenantId) : null;
+  // Not connected yet: a plan may already be chosen (or just approved).
+  const storeBilling = !connection && offer?.planBeforeConnect
+    ? await syncStoreBilling({ shop: session.shop, tenantId: workspace.tenantId, admin, knownPlan: offer.plan || "Free" })
+      .catch((error) => {
+        console.error(`[Tagioo] store billing lookup failed for ${session.shop}: ${error.message}`);
+        return { plan: "Free", lastError: error.message };
+      })
+    : null;
   return {
     shop: session.shop,
     apiKey: (typeof process !== "undefined" && process.env.SHOPIFY_API_KEY) || "",
     connection,
     offer,
     prices: planPrices(offer),
-    billing: billingView(connection, session.shop),
+    billing: storeBilling ? storeBillingView(storeBilling, session.shop) : billingView(connection, session.shop),
     tagioo: {
       ...tagiooAccountLinks(session.shop),
       workspace,
@@ -114,12 +122,21 @@ export const action = async ({ request }) => {
   if (intent === "choose-plan") {
     const plan = String(form.get("plan") || "");
     const connection = await db.storeConnection.findUnique({ where: { shop: session.shop } });
-    if (!connection) return { ok: false, error: "Connect this store to Tagioo before choosing a plan." };
+    const workspace = connection ? null : await fetchTagiooWorkspace(session.shop);
+    const tenantId = connection?.tenantId || workspace?.tenantId || "";
+    if (!tenantId) {
+      return { ok: false, error: workspace?.available ? "Create your Tagioo workspace before choosing a plan." : "Tagioo could not be reached just now. Please try again in a moment." };
+    }
     if (!shopifyBillingEnabled()) return { ok: false, error: "Plan changes are not available yet. Contact Tagioo support." };
     try {
       const { subscription } = await fetchActiveSubscription(admin);
       if (plan === "Free") {
         if (subscription) await cancelPlanSubscription(admin, subscription.id);
+        if (!connection) {
+          // The subscription webhook repeats this if Tagioo is down right now.
+          await endStoreBilling({ shop: session.shop, tenantId }).catch((error) => console.error(`[Tagioo] plan cancel sync failed for ${session.shop}: ${error.message}`));
+          return { ok: true, message: "Plan cancelled. Shopify won't charge you again.", billing: storeBillingView(null, session.shop) };
+        }
         // The merchant cancelled here, so skip the missing-charge grace period.
         await syncShopifyBilling(connection, { force: true, admin, cancelled: true }).catch(() => {});
         const updated = await db.storeConnection.findUnique({ where: { shop: session.shop } });
@@ -127,7 +144,12 @@ export const action = async ({ request }) => {
       }
       if (!PLAN_PRICES_USD[plan]) return { ok: false, error: "Choose Starter, Pro or Enterprise." };
       if (planNameForSubscription(subscription) === plan) return { ok: false, error: `This store is already on ${plan}.` };
-      const offer = await fetchBillingOffer(session.shop, connection.tenantId);
+      const offer = await fetchBillingOffer(session.shop, tenantId);
+      // Before connecting, never start a charge Tagioo could not record.
+      if (!connection && !offer) return { ok: false, error: "Tagioo could not be reached just now. Please try again in a moment." };
+      if (!connection && planNameForSubscription(subscription) === "Free" && !canChooseBeforeConnect(offer)) {
+        return { ok: false, error: "Connect this store to Tagioo before choosing a plan." };
+      }
       const test = await shopifyBillingTestMode(admin);
       const { confirmationUrl } = await createPlanSubscription(admin, subscriptionInput({ plan, shop: session.shop, offer, test }));
       return { ok: true, confirmationUrl };
@@ -162,7 +184,11 @@ export const action = async ({ request }) => {
 
   if (intent === "unlink") {
     try {
-      await unlinkTagiooWorkspace({ shop: session.shop, tenantId: String(form.get("tenantId") || "") });
+      const tenantId = String(form.get("tenantId") || "");
+      // A plan chosen before connecting moves with the store: this workspace
+      // loses it, and the next page load gives it to the new one.
+      await endStoreBilling({ shop: session.shop, tenantId });
+      await unlinkTagiooWorkspace({ shop: session.shop, tenantId });
       return { unlinked: true, message: "This store no longer uses that Tagioo workspace." };
     } catch (error) {
       return { unlinked: false, error: isNetworkError(error) ? "Tagioo could not be reached just now. Please try again in a moment." : error.message };
@@ -322,6 +348,12 @@ export const action = async ({ request }) => {
     return { ok: false, error: message, failedIntent: intent };
   }
 };
+
+// A store without a connection may pick a plan when Tagioo can record it and
+// nothing else pays for the workspace (another store, or tagioo.com).
+function canChooseBeforeConnect(offer) {
+  return Boolean(offer?.planBeforeConnect && ((offer.plan || "Free") === "Free" || offer.handover || offer.grant));
+}
 
 function saveReviewPrompt(shop, fields) {
   return db.reviewPrompt.upsert({ where: { shop }, create: { shop, ...fields }, update: fields });
@@ -716,6 +748,14 @@ const HOME_CSS = `
 .tg-facts dt{font-size:12px;color:#616161;margin:0 0 2px}
 .tg-facts dd{font-size:13px;color:#303030;margin:0;font-weight:550;word-break:break-all}
 .tg-foot{text-align:center;font-size:12px;color:#616161;padding:4px 0 12px}
+.tg-steps{display:flex;gap:8px;list-style:none;margin:0 0 14px;padding:0;flex-wrap:wrap}
+.tg-steps li{display:flex;align-items:center;gap:8px;font-size:13px;color:#616161}
+.tg-steps li+li{padding-left:36px;background:linear-gradient(#c9c9c9,#c9c9c9) 2px 50%/24px 1px no-repeat}
+@media (max-width:490px){.tg-steps{padding:0 16px;gap:4px}}
+.tg-steps .tg-step-now{color:#303030;font-weight:650}
+.tg-steps .tg-step-now .tg-progress-dot{border:0;background:#303030;color:#fff}
+.tg-later{display:flex;flex-direction:column;align-items:center;gap:2px;font-size:12px;color:#616161;text-align:center}
+.tg-progress-bar--warn span{background:#ffb800}
 .tg-pill{display:inline-flex;align-items:center;background:#e3f1df;color:#0c5132;border-radius:999px;padding:2px 10px;font-size:12px;font-weight:600}
 `;
 
@@ -732,6 +772,50 @@ function progressRow({ key, number, state, title, sub, action }) {
       </div>
       {action && !done ? action : null}
     </div>
+  );
+}
+
+function onboardingSteps(current) {
+  return (
+    <ol className="tg-steps" aria-label="Setup steps">
+      {["Workspace", "Plan", "Connect store"].map((title, index) => {
+        const number = index + 1;
+        const done = number < current;
+        return (
+          <li key={title} className={number === current ? "tg-step-now" : ""} {...(number === current ? { "aria-current": "step" } : {})}>
+            <span className={`tg-progress-dot${done ? " tg-progress-dot--done" : ""}`}>{done ? "✓" : number}</span>
+            {title}
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+// Home on the Free plan: how much is used and the way to a paid plan.
+function freePlanCard({ usage, founding, hasSetupCall, onChoose }) {
+  const number = (value) => Number(value || 0).toLocaleString("en-US");
+  const share = usage ? Math.min(100, Math.round((Number(usage.used || 0) / usage.limit) * 100)) : 0;
+  return (
+    <s-section heading="You're on the Free plan">
+      <s-stack direction="block" gap="small-200">
+        {usage ? (
+          <>
+            <s-text type="strong">{number(usage.used)} of {number(usage.limit)} free events used</s-text>
+            <div className={`tg-progress-bar${share >= 80 ? " tg-progress-bar--warn" : ""}`} role="progressbar" aria-label="Free events used" aria-valuenow={share} aria-valuemin={0} aria-valuemax={100}><span style={{ width: `${share}%` }} /></div>
+          </>
+        ) : null}
+        <s-paragraph>
+          {usage?.graceUntil
+            ? `You used your free events. Tracking keeps running until ${new Date(usage.graceUntil).toLocaleString()}, then it pauses until you choose a plan.`
+            : "Tracking pauses at 15,000 events in 30 days. Choose a plan so no sale goes missing."}
+          {hasSetupCall ? " Sif sets it up with you on a free call." : ""}
+        </s-paragraph>
+        <s-stack direction="inline">
+          <s-button variant="primary" onClick={onChoose}>{founding ? `Choose a plan, $${founding.firstMonthUsd} first month` : "Choose a plan"}</s-button>
+        </s-stack>
+      </s-stack>
+    </s-section>
   );
 }
 
@@ -781,7 +865,7 @@ export default function Index() {
   const connection = fetcher.data && Object.prototype.hasOwnProperty.call(fetcher.data, "connection")
     ? fetcher.data.connection
     : initial.connection;
-  const billing = fetcher.data?.billing || initial.billing;
+  const billing = (connection && fetcher.data?.billing) || initial.billing;
   const busyIntent = fetcher.state !== "idle" ? String(fetcher.formData?.get("intent") || "") : "";
   const containers = workspace.containers || [];
   const connectable = containers.filter((container) => container.connectable);
@@ -804,6 +888,19 @@ export default function Index() {
   const planBilling = planFetcher.data?.billing;
   const currentPlan = (planBilling || billing).plan || "Free";
   const trackingPaused = currentPlan === "Free" && !offer?.handover ? pausedReason(offer) : "";
+  // "Continue free" on the onboarding plan step, remembered in this browser.
+  // null until read, so neither step flashes before the other.
+  const planLaterKey = `tagioo-plan-later:${initial.shop}`;
+  const [planLater, setPlanLater] = useState(null);
+  useEffect(() => {
+    let saved = false;
+    try { saved = window.localStorage.getItem(planLaterKey) === "1"; } catch { /* storage blocked: ask again */ }
+    setPlanLater(saved);
+  }, [planLaterKey]);
+  const choosePlanLater = (later) => {
+    setPlanLater(later);
+    try { window.localStorage.setItem(planLaterKey, later ? "1" : ""); } catch { /* storage blocked */ }
+  };
 
   useEffect(() => {
     if (fetcher.data?.message) shopify.toast.show(fetcher.data.message);
@@ -955,9 +1052,19 @@ export default function Index() {
   const createError = fetcher.data?.error && fetcher.data.failedIntent === "create-container" ? fetcher.data.error : "";
   const b = (text) => <s-text type="strong" fontWeight="bold">{text}</s-text>;
 
+  const { bookingUrl = "", whatsappUrl = "" } = offer?.help || {};
+  const setupHelp = bookingUrl ? (
+    <s-banner tone="info" heading="Too hard? Book a free setup call">
+      Sif, Tagioo&apos;s founder, does these steps with you on a 30-minute call.
+      <s-button slot="secondary-actions" href={bookingUrl} target="_blank">Book my free call</s-button>
+      {whatsappUrl ? <s-button slot="secondary-actions" href={whatsappUrl} target="_blank">Ask on WhatsApp</s-button> : null}
+    </s-banner>
+  ) : null;
   const helpAside = (
     <s-section slot="aside" heading="Need help?">
       <s-stack direction="block" gap="small-200">
+        {bookingUrl ? <s-link href={bookingUrl} target="_blank">Book a free setup call with Sif</s-link> : null}
+        {whatsappUrl ? <s-link href={whatsappUrl} target="_blank">Ask on WhatsApp</s-link> : null}
         <s-paragraph>Step-by-step guides for every part of the setup.</s-paragraph>
         <s-link href="https://tagioo.com/docs#shopify" target="_blank">Tagioo Shopify setup guide</s-link>
         <s-link href="https://tagioo.com/docs" target="_blank">All Tagioo docs</s-link>
@@ -974,13 +1081,37 @@ export default function Index() {
     </s-section>
   );
 
-  // ---------- Not connected yet: Home is the onboarding; other pages point to it.
-  const onboarding = (
+  // ---------- Not connected yet: Home is the onboarding (workspace, plan,
+  // connect); other pages point to it.
+  const planChosen = currentPlan !== "Free";
+  const canChoosePlan = billing.enabled && (planChosen || canChooseBeforeConnect(offer));
+  const onFreePlan = canChoosePlan && !planChosen && !offer?.handover && !offer?.grant;
+  const askForPlan = onFreePlan && !planLater;
+  const onboardingStep = !workspace.linked ? 1 : askForPlan ? 2 : 3;
+  const planSection = (onboarding) => renderPlanSection({ billing: planBilling || billing, offer, prices, planFetcher, onboarding });
+  const planStep = planLater === null ? (
+    <s-section accessibilityLabel="Loading"><s-spinner accessibilityLabel="Loading" size="base" /></s-section>
+  ) : (
+    <s-section accessibilityLabel="Choose your plan">
+      <s-stack direction="block" gap="base">
+        {planSection(true)}
+        <div className="tg-later">
+          <s-button variant="tertiary" onClick={() => choosePlanLater(true)}>Continue free, 15,000 events</s-button>
+          <span>Every 30 days, no card. You can choose a plan later.</span>
+        </div>
+      </s-stack>
+    </s-section>
+  );
+  const connectStep = (
     <s-section heading={workspace.linked ? "Connect this Shopify store" : "Set up Tagioo for this store"}>
       <s-stack direction="block" gap="base">
         {workspace.linked ? (
           <>
-            <s-banner tone="success" heading={`Tagioo workspace: ${workspace.tenantName}`}>
+            {setupHelp}
+            {onFreePlan ? (
+              <s-paragraph>You&apos;re on the Free plan: 15,000 events every 30 days. <s-button variant="tertiary" onClick={() => choosePlanLater(false)}>See plans</s-button></s-paragraph>
+            ) : null}
+            <s-banner tone="success" heading={planChosen ? `${currentPlan} is active. Now connect your store` : `Tagioo workspace: ${workspace.tenantName}`}>
               {connectable.length
                 ? "Choose the tracking container for this store and click Connect. Tagioo then installs the app pixel and the paid-order webhook."
                 : "Add a tracking container for this store below. Tagioo then installs the app pixel and the paid-order webhook."}
@@ -1116,32 +1247,44 @@ export default function Index() {
             </s-stack>
           </>
         )}
-        <s-banner tone="info" heading="Billed through Shopify">
-          Paid plans are chosen here after you connect this store and are billed on your Shopify invoice; Tagioo never asks for a card. A plan you already paid for on tagioo.com carries over with no second payment.
-        </s-banner>
+        {canChoosePlan ? null : (
+          <s-banner tone="info" heading="Billed through Shopify">
+            Paid plans are chosen here in the app and are billed on your Shopify invoice; Tagioo never asks for a card. A plan you already paid for on tagioo.com carries over with no second payment.
+          </s-banner>
+        )}
       </s-stack>
     </s-section>
   );
 
   if (!connection) {
     return (
-      <s-page heading={page.heading} inlineSize="base">
-        {view === "home" ? onboarding : (
-          <s-section heading="Connect this store first">
+      <s-page heading={page.heading} inlineSize={(view === "home" && onboardingStep === 2) || (view === "plan" && canChoosePlan) ? "large" : "base"}>
+        <style>{HOME_CSS}</style>
+        {view === "home" ? (
+          <>
+            {canChoosePlan || !workspace.linked ? onboardingSteps(onboardingStep) : null}
+            {onboardingStep === 2 ? planStep : connectStep}
+          </>
+        ) : view === "plan" && canChoosePlan ? (
+          <s-section accessibilityLabel={planChosen ? "Your plan" : "Choose your plan"}>{planSection(false)}</s-section>
+        ) : (
+          <s-section heading={view === "plan" && !workspace.linked ? "Create your free workspace first" : "Connect this store first"}>
             <s-stack direction="block" gap="base">
               <s-paragraph>
                 {view === "plan"
-                  ? "Plans are chosen here after this store is connected to a Tagioo tracking container. They are billed on your Shopify invoice."
+                  ? workspace.linked
+                    ? "Plans are chosen here after this store is connected to a Tagioo tracking container. They are billed on your Shopify invoice."
+                    : `It takes one click on Home. Then choose your plan here: ${Object.entries(prices).map(([plan, price]) => `${plan} $${price}`).join(", ")} a month, billed on your Shopify invoice. You can also start free with 15,000 events every 30 days.`
                   : "This page opens up once this store is connected to a Tagioo tracking container. It takes about 5 minutes on Home."}
               </s-paragraph>
               <s-stack direction="inline" gap="base">
-                <s-button variant="primary" onClick={() => go("home")}>Go to Home to connect</s-button>
+                <s-button variant="primary" onClick={() => go("home")}>Go to Home</s-button>
               </s-stack>
             </s-stack>
           </s-section>
         )}
-        {installsAside}
-        {helpAside}
+        {view === "plan" || onboardingStep === 2 ? null : installsAside}
+        {view === "plan" || onboardingStep === 2 ? null : helpAside}
       </s-page>
     );
   }
@@ -1158,13 +1301,20 @@ export default function Index() {
       {trackingPaused === "limit"
         ? "This store used its 15,000 free events for this 30-day cycle. Choose a plan to resume tracking."
         : "This store's paid plan ended. Choose a plan to resume tracking."}
-      <s-button slot="secondary-actions" variant="primary" onClick={() => go("plan")}>Choose a plan</s-button>
+      <s-button slot="secondary-actions" onClick={() => go("plan")}>Choose a plan</s-button>
     </s-banner>
   ) : null;
 
   // ---------- Home: status, what's left to do, store details.
   const progressSteps = [
     { key: "connect", state: "done", title: "Connect this store", sub: `App pixel and paid-order webhook installed on ${initial.shop}.` },
+    {
+      key: "plan",
+      state: currentPlan !== "Free" ? "done" : trackingPaused ? "warn" : "todo",
+      title: "Choose a plan",
+      sub: currentPlan !== "Free" ? `You're on ${currentPlan}.` : offer?.founding && !offer?.handover ? `Founding offer: $${offer.founding.firstMonthUsd} first month on any plan.` : "Billed on your Shopify invoice. Cancel anytime.",
+      action: <s-button variant={trackingPaused ? "primary" : "secondary"} onClick={() => go("plan")}>See plans</s-button>,
+    },
     {
       key: "domain",
       state: containerLive ? "done" : connectedContainer?.status === "dns_pending" ? "warn" : "todo",
@@ -1179,15 +1329,11 @@ export default function Index() {
       sub: statusLoading ? "Checking…" : connectedContainer?.setupDone ? "Imported." : "Download it on the Setup page, import it into your GTM server container, then publish.",
       action: <s-button onClick={() => go("setup")}>Go to Setup</s-button>,
     },
-    {
-      key: "plan",
-      state: currentPlan !== "Free" ? "done" : trackingPaused ? "warn" : "todo",
-      title: "Choose a plan",
-      sub: currentPlan !== "Free" ? `You're on ${currentPlan}.` : offer?.founding && !offer?.handover ? `Founding offer: $${offer.founding.firstMonthUsd} first month on any plan.` : "Billed on your Shopify invoice. Cancel anytime.",
-      action: <s-button variant={trackingPaused ? "primary" : "secondary"} onClick={() => go("plan")}>See plans</s-button>,
-    },
   ];
   const requiredDone = progressSteps.filter((step) => step.state === "done").length;
+  // On Free and running: what is used, and the plan offer.
+  const usage = offer?.usage?.plan === "Free" && offer.usage.limit ? offer.usage : null;
+  const showFreeCard = billing.enabled && offer && currentPlan === "Free" && !trackingPaused && !offer.handover && !offer.grant;
   const homeView = (
     <>
       <style>{HOME_CSS}</style>
@@ -1198,6 +1344,7 @@ export default function Index() {
             : "Your store sends events to Tagioo. Finish the steps below so your ad platforms receive them."}
         </s-banner>
       )}
+      {showFreeCard ? freePlanCard({ usage, founding: offer.founding, hasSetupCall: Boolean(bookingUrl), onChoose: () => go("plan") }) : null}
       {showReviewBanner ? reviewBanner({
         bannerRef: reviewBannerRef,
         onReview: () => answerReview("review-click"),
@@ -1264,6 +1411,7 @@ export default function Index() {
           <s-paragraph>Tagioo could not find this store&apos;s container just now. Reload in a moment, or contact Tagioo support.</s-paragraph>
         ) : (
           <s-stack direction="block" gap="base">
+            {setupComplete ? null : setupHelp}
             {setupComplete ? <s-banner tone="success">Your server container is live and set up. Nothing to do here. {reviewLink}</s-banner> : null}
             <s-stack direction="block" gap="small-200">
               <s-stack direction="inline" gap="small-200" alignItems="center">
@@ -1362,7 +1510,7 @@ export default function Index() {
     <>
       {statusBanner && !trackingPaused ? statusBanner : null}
       <s-section accessibilityLabel={currentPlan === "Free" ? "Choose your plan" : "Your plan"}>
-        {renderPlanSection({ billing: planBilling || billing, offer, prices, planFetcher })}
+        {planSection(false)}
       </s-section>
     </>
   );
@@ -1453,7 +1601,7 @@ const PLAN_CSS = `
 .tg-plans-head{text-align:center;margin:4px 0 20px}
 .tg-plans-pill{display:inline-flex;align-items:center;gap:6px;background:#e3f1df;color:#0c5132;border-radius:999px;padding:4px 12px;font-size:12px;font-weight:600;margin-bottom:12px}
 .tg-plans-pill--warn{background:#ffefd5;color:#5e4200}
-.tg-plans-title{font-size:20px;font-weight:650;color:#303030;margin:0 0 6px}
+.tg-plans-title{font-size:20px;line-height:1.3;font-weight:650;color:#303030;margin:0 0 6px}
 .tg-plans-sub{font-size:13px;color:#616161;margin:0 auto;max-width:560px}
 .tg-plans-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;align-items:stretch;padding-top:10px}
 @media (max-width:760px){.tg-plans-grid{grid-template-columns:1fr}}
@@ -1492,12 +1640,12 @@ function planPriceLines({ price, founding, handover }) {
 
 // "cancelled" | "limit" | "" (older Tagioo servers sent true for a cancellation).
 function pausedReason(offer) {
-  const value = offer?.paused;
+  const value = offer?.paused || (offer?.usage?.paused ? "limit" : "");
   if (value === "limit" || value === "cancelled") return value;
   return value ? "cancelled" : "";
 }
 
-function planHeader({ current, billing, founding, handover, paused }) {
+function planHeader({ current, billing, founding, handover, paused, onboarding, setupCall }) {
   if (current !== "Free") {
     return {
       pill: "",
@@ -1522,6 +1670,13 @@ function planHeader({ current, billing, founding, handover, paused }) {
       sub: `Nothing is charged until ${new Date(handover.paidThrough).toLocaleDateString()}, the end of the time you already paid for. Then Shopify bills the regular monthly price and your tagioo.com card subscription stops renewing.`,
     };
   }
+  if (onboarding && setupCall) {
+    return {
+      pill: founding ? "Founding offer" : "",
+      title: `${founding ? `$${founding.firstMonthUsd} first month` : "Choose a plan"}, and Sif sets it up with you for free`,
+      sub: `Sif is Tagioo's founder and does the setup with you on a call. ${founding ? "After the first month you pay the regular price" : "You pay"} on your Shopify bill. Cancel anytime.`,
+    };
+  }
   if (founding) {
     return {
       pill: `★ Founding offer · $${founding.firstMonthUsd} first month`,
@@ -1536,7 +1691,7 @@ function planHeader({ current, billing, founding, handover, paused }) {
   };
 }
 
-function renderPlanSection({ billing, offer, prices, planFetcher }) {
+function renderPlanSection({ billing, offer, prices, planFetcher, onboarding = false }) {
   const current = billing.plan || "Free";
   const busyPlan = planFetcher.state !== "idle" ? planFetcher.formData?.get("plan") : "";
   const handover = current === "Free" ? offer?.handover : null;
@@ -1544,7 +1699,7 @@ function renderPlanSection({ billing, offer, prices, planFetcher }) {
   const paused = current === "Free" && !handover ? pausedReason(offer) : "";
   // A plan carried over from tagioo.com is the natural pick; otherwise Pro.
   const recommended = current !== "Free" ? "" : handover?.plan || RECOMMENDED_PLAN;
-  const header = planHeader({ current, billing, founding, handover, paused });
+  const header = planHeader({ current, billing, founding, handover, paused, onboarding, setupCall: Boolean(offer?.help?.bookingUrl) });
   return (
     <s-stack direction="block" gap="base">
       <style>{PLAN_CSS}</style>

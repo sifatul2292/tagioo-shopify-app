@@ -16,7 +16,7 @@ const source = (file) => readFileSync(new URL(file, import.meta.url), "utf8");
 
 function harness({ connection = null, billing = async () => ({ disconnected: true }), release = async () => ({ released: 1 }) } = {}) {
   const jobs = new Map();
-  const calls = { billing: [], release: [] };
+  const calls = { billing: [], release: [], storeBilling: [] };
   let active = connection;
   const matches = (job, where) => (!where.shop || job.shop === where.shop)
     && (!where.topic || (typeof where.topic === "string" ? job.topic === where.topic
@@ -42,6 +42,7 @@ function harness({ connection = null, billing = async () => ({ disconnected: tru
     encodeProtectedPayload: encode, decodeProtectedPayload: decode,
     privacyRouteWrite: () => Promise.resolve(), orderDeliveryPayload: (order) => order, sendOrderToTagioo: async () => {},
     disconnectShopifyBilling: async (payload) => { calls.billing.push(payload); return billing(payload); },
+    endStoreBilling: async (args) => { calls.storeBilling.push(args); },
     releaseStoreInTagioo: async (args) => { calls.release.push(args); return release(args); },
   });
   return { worker, jobs, calls, reconnect: (value) => { active = value; } };
@@ -65,6 +66,9 @@ test("uninstall of a store the app has no connection for still frees its contain
   const { worker, jobs, calls } = harness();
   await worker.enqueueStoreRelease("left.myshopify.com");
   await worker.flushOrderDeliveries();
+  // A plan chosen before connecting ends with the uninstall.
+  assert.equal(calls.storeBilling.length, 1);
+  assert.equal(calls.storeBilling[0].shop, "left.myshopify.com");
   // No store token to sign the billing call with: only the app-signed release.
   assert.equal(calls.billing.length, 0);
   assert.equal(calls.release.length, 1);

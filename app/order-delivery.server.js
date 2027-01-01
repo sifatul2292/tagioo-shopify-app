@@ -1,6 +1,6 @@
 import db from "./db.server";
 import { privacyRouteWrite } from "./privacy-routing.server";
-import { disconnectShopifyBilling } from "./billing.server";
+import { disconnectShopifyBilling, endStoreBilling } from "./billing.server";
 import { releaseStoreInTagioo, sendOrderToTagioo } from "./tagioo.server";
 import { orderDeliveryPayload } from "./shopify-order-payload";
 import { decodeProtectedPayload, encodeProtectedPayload } from "./protected-payload";
@@ -120,6 +120,8 @@ export async function flushOrderDeliveries() {
               shop: delivery.shop,
               before: payload.uninstalledAt || new Date(delivery.createdAt || Date.now()).toISOString(),
             });
+            // A plan chosen before connecting has no connection to end it with.
+            await endStoreBilling({ shop: delivery.shop });
           }
         } else {
           await sendOrderToTagioo({ shop: delivery.shop, order: payload, topic: delivery.topic });

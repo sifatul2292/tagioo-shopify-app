@@ -10,6 +10,7 @@ import {
   subscriptionHasFoundingDiscount,
   subscriptionPrice,
 } from "./partner-api.server";
+import { sendStoreBilling } from "./tagioo.server";
 
 const baseUrl = String(process.env.TAGIOO_API_URL || "https://tagioo.com").replace(/\/$/, "");
 const CACHE_MS = 5 * 60_000;
@@ -123,19 +124,7 @@ async function syncShopifyBillingState(connection, options = {}) {
       if (!graceExpired) return { configured: true, plan: connection.billingPlan, grace: true };
     }
 
-    const cycle = subscriptionCycle(subscription);
-    const price = subscriptionPrice(subscription);
-    const state = {
-      plan,
-      status: plan === "Free" ? "free" : "active",
-      billingPeriod: subscription ? "EVERY_30_DAYS" : "",
-      cycleStart: cycle.cycleStart,
-      cycleEnd: cycle.cycleEnd,
-      cancelAtEndOfCycle: false,
-      amount: price.amount,
-      currency: price.currency,
-      founding: subscriptionHasFoundingDiscount(subscription),
-    };
+    const state = billingState(plan, subscription);
     // Tagioo may resize the workspace's container before it answers a plan change.
     await sendBillingStateToTagioo(connection, state, 30_000);
     await db.storeConnection.update({
@@ -159,6 +148,62 @@ async function syncShopifyBillingState(connection, options = {}) {
     });
     throw error;
   }
+}
+
+function billingState(plan, subscription) {
+  const cycle = subscriptionCycle(subscription);
+  const price = subscriptionPrice(subscription);
+  return {
+    plan,
+    status: plan === "Free" ? "free" : "active",
+    billingPeriod: subscription ? "EVERY_30_DAYS" : "",
+    cycleStart: cycle.cycleStart,
+    cycleEnd: cycle.cycleEnd,
+    cancelAtEndOfCycle: false,
+    amount: price.amount,
+    currency: price.currency,
+    founding: subscriptionHasFoundingDiscount(subscription),
+  };
+}
+
+// A store can choose its plan before it connects a container. There is no
+// StoreConnection to keep the charge on yet, so Shopify is asked each time and
+// Tagioo is told through the app-signed workspace call. Once the store
+// connects, syncShopifyBilling takes over. `knownPlan`: the plan Tagioo already
+// has for the workspace; nothing is sent when it matches.
+export async function syncStoreBilling({ shop, tenantId = "", admin, knownPlan }) {
+  const { configured, subscription } = await fetchActiveSubscription(admin);
+  const plan = configured ? planNameForSubscription(subscription) : "";
+  if (!plan) return { plan: "Free", cycleEnd: null };
+  const state = billingState(plan, subscription);
+  let lastError = "";
+  // Without a charge, "knownPlan" may be another store's plan: leave it alone.
+  if (knownPlan === undefined || (subscription && knownPlan !== plan)) {
+    try {
+      await sendStoreBilling({ shop, tenantId, state });
+    } catch (error) {
+      if (knownPlan === undefined) throw error;
+      lastError = error.message;
+      console.error(`[Tagioo] store billing sync failed for ${shop}: ${error.message}`);
+    }
+  }
+  return { plan, cycleEnd: state.cycleEnd || null, lastError };
+}
+
+// The store left (uninstall) or moves to another Tagioo workspace.
+export function endStoreBilling({ shop, tenantId = "" }) {
+  if (!shopifyBillingEnabled()) return Promise.resolve({ skipped: true });
+  return sendStoreBilling({ shop, tenantId, state: disconnectState });
+}
+
+export function storeBillingView(store, shop) {
+  return {
+    ...billingView(null, shop),
+    plan: store?.plan || "Free",
+    status: store?.plan && store.plan !== "Free" ? "active" : "free",
+    cycleEnd: store?.cycleEnd || null,
+    lastError: store?.lastError || "",
+  };
 }
 
 export function billingView(connection, shop = "") {
